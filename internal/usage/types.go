@@ -85,7 +85,7 @@ func ParseFilter(q url.Values, now time.Time, timezone string) (Filter, error) {
 			*bound.target = parsed
 		}
 	}
-	if !f.End.After(f.Start) || f.End.Sub(f.Start) > 367*24*time.Hour {
+	if !f.End.After(f.Start) || f.End.After(f.Start.In(loc).AddDate(0, 0, 366)) {
 		return f, errors.New("date range must be positive and at most 366 days")
 	}
 	for _, p := range []struct {
