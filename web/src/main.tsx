@@ -21,6 +21,7 @@ import {
 import "./theme.css";
 import "./style.css";
 import { Select } from "./components/ui/Select";
+import { DatePicker } from "./components/ui/DatePicker";
 import { formatTokens, type TokenUnit } from "./format";
 import { ProviderShare, UsageTrend } from "./UsageCharts";
 import {
@@ -524,24 +525,27 @@ function App() {
             ))}
           </div>
           <div className="date-inputs">
-            <label>
-              开始
-              <input
-                type="date"
+            <div className="date-field">
+              <span>开始</span>
+              <DatePicker
+                label="开始"
                 value={filters.start}
-                onChange={(e) => update("start", e.target.value)}
+                today={today}
+                max={filters.end}
+                onChange={(date) => update("start", date)}
               />
-            </label>
+            </div>
             <span className="muted">—</span>
-            <label>
-              结束
-              <input
-                type="date"
+            <div className="date-field">
+              <span>结束</span>
+              <DatePicker
+                label="结束"
                 value={filters.end}
+                today={today}
                 min={filters.start}
-                onChange={(e) => update("end", e.target.value)}
+                onChange={(date) => update("end", date)}
               />
-            </label>
+            </div>
           </div>
           <div className="filter-meta">
             {narrowed ? (

@@ -82,3 +82,11 @@ v0.1.5 已通过三个 GitHub 原生 runner 的构建和测试，自动发布流
 发布后使用 CPA SDK 从公开 GitHub 源读取 registry 和实际 Release，对 macOS arm64、Linux amd64、Linux arm64 的安装包逐一下载、校验 SHA-256 并安装成功。已安装的 macOS 发布动态库再次通过 ABI 测试。
 
 官方目录申请 https://github.com/router-for-me/CLIProxyAPI-Plugins-Store/pull/441 。合并前可使用本仓库 registry.json 作为自定义插件源。
+
+
+## 0.1.6 日期日历样式
+
+- 原生日期弹窗替换为自定义日历，沿用官方 Select 的主题变量、边框、圆角、阴影与选中态。官方基线没有可直接复用的日历组件。
+- 前端测试覆盖闰年、月末、跨年、夏令时及跨时区日期运算、包含边界的日期限制，以及窄屏和向上弹出定位；原有 Select 高度维持 240 px。
+- `make verify` 通过：前端构建与 7 项测试、Go race 测试、vet、原生 ABI 测试。实际 CPA 宿主验证通过，使用模拟账号和上游。
+- 浏览器检查暗色、羊毛纸、纯白主题；检查 375 px 窄屏弹层；方向键后 Enter 更新查询，Escape 关闭并回到日期按钮，超出结束日期的日期按钮不可点击。

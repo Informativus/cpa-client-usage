@@ -1,16 +1,10 @@
-CPA Client Usage provides per-client key analytics inside the CLIProxyAPI management center.
+CPA Client Usage v0.1.6
 
-- Filter usage by client key, provider, model, account, time, and outcome.
-- View authoritative total tokens, input/output, reasoning, cache counters, trends, and provider share.
-- Expand client rankings to inspect model usage and individual execution records.
-- Inspect P95 latency, streaming TTFT, and HTTP failure groups.
-- Export CSV with HTTP status, timing, missing usage, and streaming indicators.
-- Store history locally in SQLite with concurrent read snapshots and optional retention.
+- Replace browser-native date inputs with a calendar styled using the official CPAMC theme tokens and dropdown conventions.
+- Follow light, dark, and pure-white themes; keep popovers inside the viewport and open upwards when needed.
+- Support month navigation, keyboard navigation, and inclusive start/end limits without browser timezone shifts.
+- Preserve existing analytics, compact filters, and stable tab layout.
 
-Packages are available for Linux amd64, Linux arm64, and macOS arm64. Each archive contains the native library at its root. Check archive hashes against checksums.txt.
+Packages: Linux amd64, Linux arm64, and macOS arm64. Verify archive hashes using checksums.txt. Existing SQLite data and configuration remain compatible.
 
-The dashboard currently uses Chinese labels. On the original CPAMC panel, enter the management key in the plugin page. The optional panel integration patch supports sharing the existing management session and header controls.
-
-Calls count upstream executions, including retries. Subscription balances, remaining quotas, cost calculation, and quota enforcement are outside this version's feature set.
-
-See README_CN.md for configuration and compatibility details.
+See README_CN.md for installation and compatibility details.

@@ -6,6 +6,8 @@ Per-client API key usage analytics for [CLIProxyAPI](https://github.com/router-f
 
 The native plugin records upstream execution events in SQLite and serves a dashboard inside the management center. Filter by client key, provider, model, account, date, and outcome. The dashboard includes token and call trends, provider share, client rankings, P95 latency and streaming time to first token, HTTP failure groups, and CSV export.
 
+The date calendar follows the CPAMC theme and dropdown styling, with keyboard navigation, inclusive range limits, and viewport-aware positioning.
+
 ## Install
 
 Download the archive matching the **CPA server's** platform from [Releases](https://github.com/XuPaoYe/cpa-client-usage/releases). Verified platforms are Linux amd64, Linux arm64, and macOS arm64. Linux libraries target Debian 12 / glibc 2.36.
@@ -67,7 +69,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.5_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.6_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

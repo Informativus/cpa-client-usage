@@ -13,6 +13,7 @@ export const resolveDropdownStyle = (
   viewportWidth: number,
   viewportHeight: number,
   minWidth = 0,
+  preferredHeight = DROPDOWN_MAX_HEIGHT,
 ): CSSProperties => {
   const width = Math.min(
     Math.max(rect.width, minWidth),
@@ -31,15 +32,10 @@ export const resolveDropdownStyle = (
     viewportHeight - rect.bottom - VIEWPORT_MARGIN - DROPDOWN_OFFSET;
   const spaceAbove = rect.top - VIEWPORT_MARGIN - DROPDOWN_OFFSET;
   const direction =
-    spaceBelow >= DROPDOWN_MAX_HEIGHT || spaceBelow >= spaceAbove
-      ? "down"
-      : "up";
+    spaceBelow >= preferredHeight || spaceBelow >= spaceAbove ? "down" : "up";
   const maxHeight = Math.max(
     0,
-    Math.min(
-      DROPDOWN_MAX_HEIGHT,
-      direction === "down" ? spaceBelow : spaceAbove,
-    ),
+    Math.min(preferredHeight, direction === "down" ? spaceBelow : spaceAbove),
   );
 
   return direction === "down"
