@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.13"
+const Version = "0.1.14"
 const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
@@ -265,7 +265,7 @@ func (r *Runtime) Handle(req Request) Response {
 			var e struct {
 				OK     bool `json:"ok"`
 				Result struct {
-					Files []struct{ ID, AuthIndex, Provider, Type, Label, Email string } `json:"files"`
+					Files []usage.AccountInput `json:"files"`
 				} `json:"result"`
 			}
 			if json.Unmarshal(raw, &e) != nil || !e.OK {

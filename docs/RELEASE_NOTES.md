@@ -1,10 +1,8 @@
-CPA Client Usage v0.1.13
+CPA Client Usage v0.1.14
 
-- Preserve explicitly reported zero cache reads, fixing Claude cache-creation-only records being shown as cache reads.
-- Flag records with partial token details but no valid total instead of presenting them as known zero usage.
-- Name counts as usage records, including retries and additional-model billing entries, rather than exact request counts.
-- Migrate historical databases transactionally to schema 2. Preserve identities, remarks and totals; flag ambiguous historical cache details instead of guessing corrections. Back up before upgrading; older plugin versions require the pre-upgrade database when downgrading.
-- Append accounting-quality flags to CSV and verify official queue parity, replay deduplication, migration and write-failure rollback.
+- Decode the official auth_index field and synchronize account labels for records attributed by either credential ID or stable runtime index, without merging records or changing totals.
+- Keep hourly trend buckets aligned with timezone transitions for precise timestamp ranges, including half-hour daylight saving changes.
+- Add regression tests for provider-isolated account labels, unattributed accounts, and partial-hour DST queries.
 
 Packages: Linux amd64, Linux arm64, and macOS arm64. Verify archive hashes using checksums.txt.
 

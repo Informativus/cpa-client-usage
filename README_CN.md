@@ -2,7 +2,7 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.13`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.14`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -106,7 +106,7 @@ bun run verify
 
 可选配置 `retention_days` 控制明细保留天数，默认 `0` 保留全部。设置正数后，启动及每小时分批删除超过该天数的明细，已删除用量随之不再计入统计。Key 备注等元数据保留。删除后空闲页可复用，SQLite 文件不会立即缩小。
 
-修改 `database_path` 会切换数据库，不会自动迁移旧历史。升级前备份；v0.1.13 自动迁移到数据库 schema 2，保留历史、身份与备注，旧版插件无法直接读取升级后的数据库；如需回退请使用升级前备份。运行时用 SQLite backup API/兼容工具，或者停止 CPA 后复制数据库及尚未合并的 WAL 文件，不能只复制一个仍在写入的主文件就认为备份完整。
+修改 `database_path` 会切换数据库，不会自动迁移旧历史。升级前备份；自 v0.1.13 起自动迁移到数据库 schema 2，保留历史、身份与备注，旧版插件无法直接读取升级后的数据库；如需回退请使用升级前备份。运行时用 SQLite backup API/兼容工具，或者停止 CPA 后复制数据库及尚未合并的 WAL 文件，不能只复制一个仍在写入的主文件就认为备份完整。
 
 JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静态壳和接口路径。插件自身不新增公开数据接口，也不读取官方面板保存的管理密钥。
 
@@ -139,11 +139,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.13_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.14_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.13_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.14_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。

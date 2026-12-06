@@ -54,7 +54,7 @@ The original management panel requires entering the management key in the plugin
 - Total tokens use CPA's reported total. Cache and reasoning counters can overlap with input or output counters.
 - Missing usage remains visible in record and failure counts. Partial records without a reported total are explicitly flagged, without guessing a sum.
 - Explicit zero cache reads remain zero. Ambiguous historical or legacy cache counters are marked for review; raw counters remain available through JSON and CSV.
-- Back up before upgrading. Version 0.1.13 migrates the database to schema 2 while preserving history and identities; downgrades require a pre-upgrade backup.
+- Back up before upgrading. Versions from 0.1.13 migrate the database to schema 2 while preserving history and identities; downgrades require a pre-upgrade backup.
 - Average latency and P95 exclude missing or zero measurements. Streaming TTFT uses reported positive measurements from streaming executions.
 - The database stores HMAC key identifiers and masked key suffixes. Raw keys, request bodies, response bodies, and response headers are not persisted.
 - WAL read snapshots allow report queries alongside ingestion. Event delivery still depends on the CPA host's in-memory queue.
@@ -73,7 +73,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.13_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.14_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

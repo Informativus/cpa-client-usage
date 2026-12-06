@@ -179,3 +179,26 @@ func TestAccountingQualityInReportEventsAndCSV(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestAccountSyncUsesOfficialAuthIndexField(t *testing.T) {
+	r := testRuntime(t)
+	event := `{"RequestID":"index-only","APIKey":"synthetic-index-client","Provider":"codex","AuthIndex":"stable-index","RequestedAt":"2026-12-06T01:00:00Z","Detail":{"TotalTokens":150}}`
+	if reply := decode(t, r.Call("usage.handle", []byte(event))); reply["ok"] != true {
+		t.Fatal(reply)
+	}
+	r.Host = func(method string, payload []byte) ([]byte, error) {
+		if method != "host.auth.list" {
+			t.Fatalf("unexpected callback %s", method)
+		}
+		return []byte(`{"ok":true,"result":{"files":[{"id":"credential-id","auth_index":"stable-index","provider":"codex","label":"Synthetic account label"}]}}`), nil
+	}
+	response := r.Handle(Request{Method: "POST", Path: "/v0/management/plugins/client-usage/accounts/sync"})
+	if response.StatusCode != 200 {
+		t.Fatal(response.StatusCode, string(response.Body))
+	}
+	response = r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/report", Query: url.Values{"start": {"2026-12-06"}, "end": {"2026-12-06"}}})
+	accounts := decode(t, response.Body)["accounts"].([]any)
+	if len(accounts) != 1 || accounts[0].(map[string]any)["name"] != "Synthetic account label" {
+		t.Fatalf("account label was not synced: %+v", accounts)
+	}
+}

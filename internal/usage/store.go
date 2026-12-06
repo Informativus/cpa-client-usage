@@ -337,7 +337,7 @@ func (s *Store) Rename(id, name string) error {
 	return nil
 }
 
-func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, Label, Email string }) error {
+func (s *Store) SyncAccounts(entries []AccountInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -346,9 +346,9 @@ func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, La
 	}
 	defer tx.Rollback()
 	for _, a := range entries {
-		p := a.Provider
+		p := clean(a.Provider, 120)
 		if p == "" {
-			p = a.Type
+			p = clean(a.Type, 120)
 		}
 		name := clean(a.Label, 80)
 		if name == "" {
@@ -357,10 +357,16 @@ func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, La
 		if name == "" {
 			continue
 		}
-		id := s.fingerprint("account", p, a.ID)
-		_, err = tx.Exec("UPDATE accounts SET name=? WHERE id=?", name, id)
-		if err != nil {
-			return err
+		for _, auth := range []string{a.ID, a.AuthIndex} {
+			// Records can be attributed by ID or by the host's stable fallback
+			// index. Never attach a named account to the unattributed bucket.
+			if auth == "" {
+				continue
+			}
+			id := s.fingerprint("account", p, auth)
+			if _, err = tx.Exec("UPDATE accounts SET name=? WHERE id=?", name, id); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -368,7 +374,7 @@ func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, La
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.13", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.14", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,
@@ -514,7 +520,7 @@ type Bucket struct {
 
 func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	w, a := where(f)
-	// Aggregate on the UTC hour first, then map through the actual IANA zone in Go.
+	// Aggregate on the UTC minute first, then map through the actual IANA zone in Go.
 	// This supports DST and non-integer-hour offsets without SQLite timezone globals.
 	rows, err := s.db.Query("SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM events e"+w+" GROUP BY e.at/60000 ORDER BY e.at/60000", a...)
 	if err != nil {
@@ -558,24 +564,33 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	start := f.Start.In(loc)
 	if f.Bucket == "day" {
 		start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
-	} else {
-		start = start.Add(-time.Duration(start.Minute())*time.Minute - time.Duration(start.Second())*time.Second - time.Duration(start.Nanosecond()))
 	}
+	emitted := map[string]bool{}
 	for at := start; at.Before(f.End); {
 		format := "2006-01-02"
 		if f.Bucket == "hour" {
 			format = "2006-01-02T15:00-07:00"
 		}
 		key := at.Format(format)
-		if bucket, ok := buckets[key]; ok {
-			out = append(out, *bucket)
-		} else {
-			out = append(out, Bucket{At: key})
+		if !emitted[key] {
+			if bucket, ok := buckets[key]; ok {
+				out = append(out, *bucket)
+			} else {
+				out = append(out, Bucket{At: key})
+			}
+			emitted[key] = true
 		}
 		if f.Bucket == "day" {
 			at = at.AddDate(0, 0, 1)
 		} else {
-			at = at.Add(time.Hour)
+			// Advance to the next local hour or offset transition, whichever
+			// occurs first. Hour truncation can cross a half-hour DST boundary.
+			next := at.Add(time.Hour - time.Duration(at.Minute())*time.Minute - time.Duration(at.Second())*time.Second - time.Duration(at.Nanosecond()))
+			_, zoneEnd := at.ZoneBounds()
+			if !zoneEnd.IsZero() && zoneEnd.After(at) && zoneEnd.Before(next) {
+				next = zoneEnd
+			}
+			at = next
 		}
 	}
 	return out, nil

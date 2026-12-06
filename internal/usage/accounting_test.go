@@ -174,3 +174,39 @@ func TestFailedCommitRollsBackAndCanBeRetried(t *testing.T) {
 		t.Fatal(got, err, s.Health())
 	}
 }
+
+func TestAccountLabelsRespectProviderAndUnknownIdentity(t *testing.T) {
+	s, _ := testStore(t)
+	for _, provider := range []string{"codex", "gemini"} {
+		r := sample(provider, "synthetic-account-client", provider)
+		r.AuthID = ""
+		r.AuthIndex = "shared-index"
+		ingest(t, s, r)
+	}
+	unknown := sample("unknown-account", "synthetic-account-client", "codex")
+	unknown.AuthID = ""
+	unknown.AuthIndex = ""
+	ingest(t, s, unknown)
+	if err := s.SyncAccounts([]AccountInput{{ID: "credential-id", AuthIndex: "shared-index", Provider: "codex", Label: "synced label"}, {Provider: "codex", Label: "must not label unknown"}}); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := s.Groups(window(t), "accounts")
+	if err != nil || len(groups) != 3 {
+		t.Fatal(groups, err)
+	}
+	named, unnamed := 0, 0
+	for _, group := range groups {
+		if group.Name == "synced label" {
+			named++
+		}
+		if group.Name == "未归属账号" {
+			unnamed++
+		}
+		if group.Name == "must not label unknown" {
+			t.Fatal("unknown identity acquired a label")
+		}
+	}
+	if named != 1 || unnamed != 1 {
+		t.Fatalf("account scope changed: %+v", groups)
+	}
+}

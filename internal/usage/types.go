@@ -36,6 +36,15 @@ type Detail struct {
 	TotalTokens         int64
 }
 
+type AccountInput struct {
+	ID        string `json:"id"`
+	AuthIndex string `json:"auth_index"`
+	Provider  string `json:"provider"`
+	Type      string `json:"type"`
+	Label     string `json:"label"`
+	Email     string `json:"email"`
+}
+
 type Filter struct {
 	Start, End                                     time.Time
 	Timezone                                       string
