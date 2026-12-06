@@ -488,21 +488,6 @@ function App() {
           <img src={logoUrl} width="34" height="34" alt="" />
           <h1>用量统计</h1>
         </div>
-        <div className="token-unit">
-          <span id="token-unit-label">Token 单位</span>
-          <Select
-            ariaLabel="Token 显示单位"
-            ariaLabelledBy="token-unit-label"
-            value={unit}
-            onChange={(value) => setUnit(value as TokenUnit)}
-            options={[
-              { value: "auto", label: "自动（M / 亿）" },
-              { value: "million", label: "M（百万）" },
-              { value: "yi", label: "亿（1 亿）" },
-              { value: "full", label: "完整数值" },
-            ]}
-          />
-        </div>
       </header>
       <section className="filters-panel" aria-label="统计筛选">
         <div className="date-row">
@@ -647,6 +632,21 @@ function App() {
         </div>
       )}
       <div className="data-area">
+        <div className="token-unit">
+          <span id="token-unit-label">Token 单位</span>
+          <Select
+            ariaLabel="Token 显示单位"
+            ariaLabelledBy="token-unit-label"
+            value={unit}
+            onChange={(value) => setUnit(value as TokenUnit)}
+            options={[
+              { value: "auto", label: "自动（M / 亿）" },
+              { value: "million", label: "M（百万）" },
+              { value: "yi", label: "亿（1 亿）" },
+              { value: "full", label: "完整数值" },
+            ]}
+          />
+        </div>
         <section className="kpis" aria-label="用量概览" aria-busy={loading}>
           {[
             [

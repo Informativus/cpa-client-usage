@@ -1077,7 +1077,7 @@ td small {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 210px;
+  margin-bottom: 12px;
 }
 .token-unit > span {
   font-size: 11px;
@@ -1107,9 +1107,6 @@ body[data-embedded="true"] .page {
   }
   .token-unit {
     min-width: 0;
-  }
-  .token-unit > span {
-    display: none;
   }
   .token-unit > div {
     width: min(145px, 44vw);
