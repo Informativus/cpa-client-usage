@@ -1,0 +1,247 @@
+diff --git a/src/features/plugins/PluginResourcePage.tsx b/src/features/plugins/PluginResourcePage.tsx
+index 051f035..b066b73 100644
+--- a/src/features/plugins/PluginResourcePage.tsx
++++ b/src/features/plugins/PluginResourcePage.tsx
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useMemo, useState } from 'react';
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import { useParams } from 'react-router-dom';
+ import { useTranslation } from 'react-i18next';
+ import { EmptyState } from '@/components/ui/EmptyState';
+@@ -13,6 +13,7 @@ import {
+   resolvePluginAssetURL,
+ } from './pluginResources';
+ import styles from './PluginResourcePage.module.scss';
++import { useClientUsageBridge } from './clientUsageBridge';
+ 
+ const hasStatus = (error: unknown, status: number) => isRecord(error) && error.status === status;
+ 
+@@ -66,8 +67,6 @@ export function PluginResourcePage() {
+     }
+   }, [connected, t]);
+ 
+-  useHeaderRefresh(loadResource, connected);
+-
+   useEffect(() => {
+     void loadResource();
+   }, [loadResource]);
+@@ -86,6 +85,13 @@ export function PluginResourcePage() {
+   }, [data?.plugins, menuIndex, pluginID]);
+ 
+   const iframeSrc = resource ? resolvePluginAssetURL(resource.menu.path, apiBase) : '';
++  const frameRef = useRef<HTMLIFrameElement>(null);
++  const usageRefresh = useClientUsageBridge(frameRef, resource?.pluginID ?? '', iframeSrc);
++  const refreshResource = useCallback(() => {
++    if (usageRefresh.current) usageRefresh.current();
++    else return loadResource();
++  }, [loadResource, usageRefresh]);
++  useHeaderRefresh(refreshResource, connected);
+ 
+   return (
+     <div className={styles.page}>
+@@ -113,10 +119,11 @@ export function PluginResourcePage() {
+         </div>
+       ) : (
+         <iframe
++          ref={frameRef}
+           className={styles.frame}
+           src={iframeSrc}
+           title={resource.label}
+-          referrerPolicy="no-referrer"
++          referrerPolicy={resource.pluginID === 'client-usage' ? 'origin' : 'no-referrer'}
+           allow="clipboard-read; clipboard-write"
+         />
+       )}
+diff --git a/src/features/plugins/clientUsageBridge.ts b/src/features/plugins/clientUsageBridge.ts
+new file mode 100644
+index 0000000..89e57e1
+--- /dev/null
++++ b/src/features/plugins/clientUsageBridge.ts
+@@ -0,0 +1,152 @@
++import { useEffect, useRef, type RefObject } from 'react';
++import { apiClient } from '@/services/api/client';
++import { useAuthStore, useLanguageStore } from '@/stores';
++import { normalizeApiBase } from '@/utils/connection';
++import { isRecord } from '@/utils/helpers';
++import { apiKeyNameFingerprint, readApiKeyNames } from '../config/apiKeyNames';
++
++const CHANNEL = 'cpa-client-usage';
++
++export function allowedClientUsageRequest(path: unknown, method: unknown): path is string {
++  if (typeof path !== 'string' || path.length > 8192 || /[\\#\r\n]/.test(path)) return false;
++  if (method === 'GET') return /^(health|report|events|export)(\?[^#]*)?$/.test(path);
++  return method === 'POST' && ['keys/sync', 'keys/rename', 'accounts/sync'].includes(path);
++}
++
++/** A narrow bridge for the locally installed client-usage plugin, never a generic HTTP proxy. */
++export function useClientUsageBridge(
++  frameRef: RefObject<HTMLIFrameElement | null>,
++  pluginId: string,
++  iframeSrc: string
++) {
++  const apiBase = useAuthStore((state) => state.apiBase);
++  const managementKey = useAuthStore((state) => state.managementKey);
++  const connected = useAuthStore((state) => state.connectionStatus === 'connected');
++  const refresh = useRef<(() => void) | null>(null);
++
++  useEffect(() => {
++    if (pluginId !== 'client-usage' || !iframeSrc || !connected) return;
++    const base = normalizeApiBase(apiBase);
++    const expectedResource = `${base}/v0/resource/plugins/client-usage/dashboard`;
++    let target: URL;
++    try {
++      target = new URL(iframeSrc);
++      if (target.href !== expectedResource) return;
++    } catch {
++      return;
++    }
++    let active = true;
++    const revision = apiClient.getConnectionRevision();
++    const current = () => active && apiClient.getConnectionRevision() === revision;
++    const client = apiClient.captureConnection(current);
++    const pluginBase = `${base}/v0/management/plugins/client-usage/`;
++    const send = (body: Record<string, unknown>) => {
++      frameRef.current?.contentWindow?.postMessage(
++        { channel: CHANNEL, version: 1, ...body },
++        target.origin
++      );
++    };
++    const context = () => {
++      if (current()) {
++        send({
++          type: 'context',
++          theme: document.documentElement.getAttribute('data-theme') || 'light',
++          language: useLanguageStore.getState().language,
++        });
++      }
++    };
++    const onMessage = async (event: MessageEvent<unknown>) => {
++      if (
++        !current() ||
++        event.origin !== target.origin ||
++        event.source !== frameRef.current?.contentWindow ||
++        !isRecord(event.data) ||
++        event.data.channel !== CHANNEL ||
++        event.data.version !== 1
++      )
++        return;
++      const message = event.data;
++      if (message.type === 'hello') {
++        context();
++        return;
++      }
++      if (
++        message.type !== 'request' ||
++        typeof message.id !== 'string' ||
++        message.id.length > 100 ||
++        !allowedClientUsageRequest(message.path, message.method)
++      )
++        return;
++      const { id, path, method } = message;
++      try {
++        let body: unknown;
++        if (method === 'GET') {
++          body = await client.get(pluginBase + path, {
++            responseType: path.startsWith('export') ? 'text' : 'json',
++          });
++        } else if (path === 'keys/sync') {
++          const keys = await client.get<unknown>('/config/access/api-keys');
++          if (!current()) return;
++          if (!Array.isArray(keys) || !keys.every((key) => typeof key === 'string')) {
++            throw new Error('Unexpected client key configuration');
++          }
++          const names = readApiKeyNames(apiBase);
++          body = await client.post(pluginBase + path, {
++            keys: keys.map((key: string) => ({
++              key,
++              name: names[apiKeyNameFingerprint(apiBase, key)] || '',
++            })),
++          });
++        } else if (path === 'keys/rename') {
++          if (
++            !isRecord(message.body) ||
++            typeof message.body.id !== 'string' ||
++            typeof message.body.name !== 'string' ||
++            message.body.name.length > 160
++          )
++            throw new Error('Invalid client name');
++          body = await client.post(pluginBase + path, {
++            id: message.body.id,
++            name: message.body.name,
++          });
++        } else {
++          body = await client.post(pluginBase + path, {});
++        }
++        if (current()) send({ id, ok: true, body });
++      } catch (error) {
++        if (current()) {
++          send({
++            id,
++            ok: false,
++            status: isRecord(error) && typeof error.status === 'number' ? error.status : 500,
++            error: error instanceof Error ? error.message : 'Request failed',
++          });
++        }
++      }
++    };
++    const onLoad = () => context();
++    const frame = frameRef.current;
++    frame?.addEventListener('load', onLoad);
++    refresh.current = () => {
++      if (current()) send({ type: 'refresh' });
++    };
++    window.addEventListener('message', onMessage);
++    const observer = new MutationObserver(context);
++    observer.observe(document.documentElement, {
++      attributes: true,
++      attributeFilter: ['data-theme'],
++    });
++    const unsubscribe = useLanguageStore.subscribe(context);
++    context();
++    return () => {
++      send({ type: 'disconnect' });
++      refresh.current = null;
++      active = false;
++      frame?.removeEventListener('load', onLoad);
++      window.removeEventListener('message', onMessage);
++      observer.disconnect();
++      unsubscribe();
++    };
++  }, [apiBase, managementKey, connected, pluginId, iframeSrc, frameRef]);
++  return refresh;
++}
+diff --git a/tests/clientUsageBridge.test.ts b/tests/clientUsageBridge.test.ts
+new file mode 100644
+index 0000000..4fcf0aa
+--- /dev/null
++++ b/tests/clientUsageBridge.test.ts
+@@ -0,0 +1,29 @@
++import { describe, expect, test } from 'bun:test';
++import { allowedClientUsageRequest } from '../src/features/plugins/clientUsageBridge';
++
++describe('client usage bridge request boundary', () => {
++  test('permits only plugin-owned reads and explicit metadata actions', () => {
++    expect(allowedClientUsageRequest('report?start=2026-12-01', 'GET')).toBe(true);
++    expect(allowedClientUsageRequest('export?provider=codex', 'GET')).toBe(true);
++    expect(allowedClientUsageRequest('keys/sync', 'POST')).toBe(true);
++    expect(allowedClientUsageRequest('keys/rename', 'POST')).toBe(true);
++    expect(allowedClientUsageRequest('accounts/sync', 'POST')).toBe(true);
++  });
++  test('rejects arbitrary endpoints, URL escapes and mutations', () => {
++    for (const path of [
++      '../config',
++      '/config',
++      'https://example.com/',
++      '//example.com',
++      'report#fragment',
++      'report\\..\\config',
++      'report\n',
++      'keys/sync?extra=1',
++    ]) {
++      expect(allowedClientUsageRequest(path, 'GET')).toBe(false);
++    }
++    expect(allowedClientUsageRequest('report', 'DELETE')).toBe(false);
++    expect(allowedClientUsageRequest('config', 'POST')).toBe(false);
++    expect(allowedClientUsageRequest(null, 'GET')).toBe(false);
++  });
++});

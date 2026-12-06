@@ -1,0 +1,1195 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  APIError,
+  boot,
+  dateInZone,
+  daysBefore,
+  downloadCSV,
+  initBridge,
+  number,
+  query,
+  request,
+  syncKeys,
+  type Dimension,
+  type EventPage,
+  type Filters,
+  type Group,
+  type Health,
+  type Report,
+} from "./api";
+import "./theme.css";
+import "./style.css";
+import { Select } from "./components/ui/Select";
+import { formatTokens, type TokenUnit } from "./format";
+import { ProviderShare, UsageTrend } from "./UsageCharts";
+import {
+  ClientModels,
+  UsageQuality,
+  failureLabels,
+  formatLatency,
+} from "./UsageInsights";
+
+const names: Record<Dimension, string> = {
+  clients: "客户端 Key",
+  providers: "供应商",
+  models: "模型",
+  accounts: "上游账号",
+};
+type UsageView = Dimension | "events";
+const usageTabs: { id: UsageView; label: string; short: string }[] = [
+  { id: "clients", label: names.clients, short: "Key" },
+  { id: "providers", label: names.providers, short: "供应商" },
+  { id: "models", label: names.models, short: "模型" },
+  { id: "accounts", label: names.accounts, short: "账号" },
+  { id: "events", label: "调用明细", short: "明细" },
+];
+
+function UsageTabs({
+  view,
+  onChange,
+}: {
+  view: UsageView;
+  onChange: (view: UsageView) => void;
+}) {
+  const tabs = useRef<HTMLDivElement>(null);
+  return (
+    <div className="usage-tabs" role="tablist" aria-label="统计视图" ref={tabs}>
+      {usageTabs.map(({ id, label, short }, index) => (
+        <button
+          type="button"
+          key={id}
+          role="tab"
+          id={`usage-tab-${id}`}
+          aria-label={label}
+          aria-selected={view === id}
+          aria-controls="usage-active-panel"
+          tabIndex={view === id ? 0 : -1}
+          onClick={() => onChange(id)}
+          onKeyDown={(event) => {
+            const last = usageTabs.length - 1;
+            let next: number;
+            switch (event.key) {
+              case "ArrowLeft":
+                next = index === 0 ? last : index - 1;
+                break;
+              case "ArrowRight":
+                next = index === last ? 0 : index + 1;
+                break;
+              case "Home":
+                next = 0;
+                break;
+              case "End":
+                next = last;
+                break;
+              default:
+                return;
+            }
+            event.preventDefault();
+            onChange(usageTabs[next].id);
+            tabs.current?.querySelectorAll("button")[next]?.focus();
+          }}
+        >
+          <span className="usage-tab-short">{short}</span>
+          <span className="usage-tab-long">{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const paths: Record<string, React.ReactNode> = {
+    download: (
+      <>
+        <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4" />
+      </>
+    ),
+    key: (
+      <>
+        <circle cx="8" cy="8" r="4" />
+        <path d="m11 11 9 9m-5-5 3-3m0 6 3-3" />
+      </>
+    ),
+    account: (
+      <>
+        <circle cx="12" cy="8" r="3.5" />
+        <path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1" />
+      </>
+    ),
+    chart: (
+      <>
+        <path d="M4 3v17h17M8 15v-4m5 4V7m5 8v-6" />
+      </>
+    ),
+    arrow: <path d="m9 5 7 7-7 7" />,
+    close: <path d="m6 6 12 12M6 18 18 6" />,
+    check: <path d="m5 12 4 4L19 6" />,
+    edit: (
+      <>
+        <path d="m15 4 5 5L9 20H4v-5ZM13 6l5 5" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name] || paths.chart}
+    </svg>
+  );
+}
+function Empty({
+  title = "暂无用量记录",
+  text = "安装启用插件后，通过 CPA 发起模型调用，记录会出现在这里。",
+}: {
+  title?: string;
+  text?: string;
+}) {
+  return (
+    <div className="empty">
+      <span className="empty-icon">
+        <Icon name="chart" size={26} />
+      </span>
+      <h3>{title}</h3>
+      <p>{text}</p>
+    </div>
+  );
+}
+function formatLocalTime(value: string, timeZone: string) {
+  return new Date(value).toLocaleString("zh-CN", { timeZone, hour12: false });
+}
+
+function App() {
+  document.body.dataset.embedded = window.parent !== window ? "true" : "false";
+  const timezone = boot.timezone || "Asia/Shanghai",
+    today = dateInZone(new Date(), timezone);
+  const [filters, setFilters] = useState<Filters>({
+    start: daysBefore(today, 6),
+    end: today,
+    timezone,
+    client: "",
+    provider: "",
+    model: "",
+    account: "",
+    status: "",
+    failure_bucket: "",
+    kind: "generate",
+  });
+  const [key, setKey] = useState(""),
+    [connected, setConnected] = useState(false),
+    [password, setPassword] = useState(""),
+    [loginError, setLoginError] = useState(""),
+    [loggingIn, setLoggingIn] = useState(false);
+  const [report, setReport] = useState<Report | null>(null),
+    [reportQuery, setReportQuery] = useState(""),
+    [eventResult, setEventResult] = useState<{
+      query: string;
+      data: EventPage;
+    } | null>(null),
+    [eventsLoading, setEventsLoading] = useState(false),
+    [eventsError, setEventsError] = useState(""),
+    [health, setHealth] = useState<Health | null>(null),
+    [loading, setLoading] = useState(false),
+    [error, setError] = useState("");
+  const [unit, setUnit] = useState<TokenUnit>("auto");
+  const tokens = (n: number) => formatTokens(n, unit);
+  const [view, setView] = useState<UsageView>("clients"),
+    [page, setPage] = useState(0),
+    [search, setSearch] = useState(""),
+    [refresh, setRefresh] = useState(0),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState(""),
+    [updated, setUpdated] = useState("");
+  const [editing, setEditing] = useState<Group | null>(null),
+    [newName, setNewName] = useState(""),
+    [expanded, setExpanded] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const eventScroll = useRef<HTMLDivElement>(null);
+  const filterQuery = query(filters);
+  const hourly = filters.start === filters.end;
+  const validDates = Boolean(
+    filters.start && filters.end && filters.start <= filters.end,
+  );
+  const events = eventResult?.query === filterQuery ? eventResult.data : null;
+  const displayedPage = events ? Math.floor(events.offset / events.limit) : 0;
+  const staleReport = Boolean(report && reportQuery !== filterQuery);
+  const logout = () => {
+    setKey("");
+    setPassword("");
+    setConnected(false);
+    setReport(null);
+    setReportQuery("");
+    setLoading(false);
+    setEventResult(null);
+    setEventsLoading(false);
+    setEventsError("");
+    setHealth(null);
+    setLoginError("连接已结束，请重新连接");
+  };
+  useEffect(
+    () =>
+      initBridge(
+        (ctx) => {
+          if (ctx.theme) {
+            document.documentElement.dataset.theme = ctx.theme;
+          }
+          setConnected(true);
+        },
+        logout,
+        () => setRefresh((v) => v + 1),
+      ),
+    [],
+  );
+  useEffect(() => {
+    try {
+      if (window.parent !== window) {
+        const root = window.parent.document.documentElement;
+        const sync = () => {
+          const value = root.getAttribute("data-theme") || "light";
+          document.documentElement.dataset.theme = value;
+        };
+        sync();
+        const observer = new MutationObserver(sync);
+        observer.observe(root, {
+          attributes: true,
+          attributeFilter: ["data-theme"],
+        });
+        return () => observer.disconnect();
+      }
+    } catch {}
+    const preference = matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => {
+      document.documentElement.dataset.theme = preference.matches
+        ? "dark"
+        : "light";
+    };
+    sync();
+    preference.addEventListener("change", sync);
+    return () => preference.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    if (editing) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [editing]);
+  useEffect(() => {
+    if (!connected) return;
+    if (!validDates) {
+      setError("请选择有效的日期范围");
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    request<Report>(
+      key,
+      "report?" + filterQuery + (hourly ? "&bucket=hour" : ""),
+      "GET",
+      undefined,
+      controller.signal,
+    )
+      .then((value) => {
+        if (active) {
+          setReport(value);
+          setReportQuery(filterQuery);
+          setHealth(value.health);
+          setUpdated(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+        }
+      })
+      .catch((e) => {
+        if (!active || e.name === "AbortError") return;
+        setError(e.message);
+        if (e instanceof APIError && e.status === 401) logout();
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [connected, key, filterQuery, hourly, refresh, validDates]);
+  useEffect(() => {
+    if (!connected || view !== "events" || !validDates) {
+      setEventsLoading(false);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    setEventsLoading(true);
+    setEventsError("");
+    request<EventPage>(
+      key,
+      "events?" + filterQuery + "&limit=30&offset=" + page * 30,
+      "GET",
+      undefined,
+      controller.signal,
+    )
+      .then((v) => {
+        if (active) setEventResult({ query: filterQuery, data: v });
+      })
+      .catch((e) => {
+        if (active && e.name !== "AbortError") {
+          setEventsError(e.message);
+          if (e instanceof APIError && e.status === 401) logout();
+        }
+      })
+      .finally(() => {
+        if (active) setEventsLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [connected, key, filterQuery, view, page, refresh, validDates]);
+  useEffect(() => {
+    if (eventScroll.current) eventScroll.current.scrollTop = 0;
+  }, [filterQuery, displayedPage]);
+  function changeFilters(change: Partial<Filters>) {
+    setFilters((current) => ({ ...current, ...change }));
+    setPage(0);
+    setEventsError("");
+  }
+  function update(field: keyof Filters, value: string) {
+    changeFilters({ [field]: value });
+    setSearch("");
+  }
+  async function login(e: React.FormEvent) {
+    e.preventDefault();
+    setLoggingIn(true);
+    setLoginError("");
+    try {
+      const value = await request<Health>(password, "health");
+      setKey(password);
+      setPassword("");
+      setHealth(value);
+      setConnected(true);
+    } catch (e) {
+      setLoginError((e as Error).message);
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+  async function action(
+    fn: () => Promise<unknown>,
+    message: string,
+    reload = true,
+  ) {
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      await fn();
+      setNotice(message);
+      if (reload) setRefresh((v) => v + 1);
+    } catch (e) {
+      setError((e as Error).message);
+      if (e instanceof APIError && e.status === 401) logout();
+    } finally {
+      setBusy(false);
+    }
+  }
+  function drill(g: Group) {
+    if (view === "clients") update("client", g.id);
+    if (view === "providers") update("provider", g.id);
+    if (view === "models") update("model", g.id);
+    if (view === "accounts") update("account", g.id);
+    setView("events");
+  }
+  function showFilteredEvents(change: Partial<Filters>) {
+    changeFilters(change);
+    setView("events");
+    setExpanded(null);
+    setSearch("");
+    document
+      .getElementById("usage-tab-events")
+      ?.scrollIntoView({ block: "nearest" });
+  }
+  function preset(days: number) {
+    const end = dateInZone(new Date(), filters.timezone);
+    changeFilters({ start: daysBefore(end, days - 1), end });
+  }
+  const totals = report?.totals,
+    options = report?.options;
+  const groups =
+    view === "events"
+      ? []
+      : [...(report?.[view] || [])]
+          .sort(
+            (a, b) =>
+              b.total - a.total ||
+              b.calls - a.calls ||
+              a.name.localeCompare(b.name),
+          )
+          .map((group, index) => ({ group, rank: index + 1 }))
+          .filter(({ group }) =>
+            (group.name + " " + (group.masked || ""))
+              .toLowerCase()
+              .includes(search.toLowerCase()),
+          );
+  const narrowed = Boolean(
+    filters.client ||
+    filters.provider ||
+    filters.model ||
+    filters.account ||
+    filters.status ||
+    filters.failure_bucket ||
+    filters.kind !== "generate",
+  );
+  if (!connected)
+    return (
+      <main className="login-shell">
+        <div className="login-card">
+          <div className="brand-mark">
+            <Icon name="chart" size={28} />
+          </div>
+          <h1>连接用量统计</h1>
+          <form onSubmit={login}>
+            <label htmlFor="management-key">CPA 管理密钥</label>
+            <input
+              id="management-key"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="输入管理密钥"
+              autoComplete="off"
+              required
+            />
+            <button className="primary" disabled={loggingIn}>
+              {loggingIn ? "正在连接…" : "连接统计面板"}
+              <Icon name="arrow" />
+            </button>
+            {loginError && (
+              <p role="alert" className="error-text">
+                {loginError}
+              </p>
+            )}
+          </form>
+          <p className="fineprint">
+            密钥仅保存在本页内存中。已安装面板适配时会自动连接。
+          </p>
+        </div>
+      </main>
+    );
+  return (
+    <main className="page">
+      <header className="page-header">
+        <h1>用量统计</h1>
+        <div className="token-unit">
+          <span id="token-unit-label">Token 单位</span>
+          <Select
+            ariaLabel="Token 显示单位"
+            ariaLabelledBy="token-unit-label"
+            value={unit}
+            onChange={(value) => setUnit(value as TokenUnit)}
+            options={[
+              { value: "auto", label: "自动（M / 亿）" },
+              { value: "million", label: "M（百万）" },
+              { value: "yi", label: "亿（1 亿）" },
+              { value: "full", label: "完整数值" },
+            ]}
+          />
+        </div>
+      </header>
+      <section className="filters-panel" aria-label="统计筛选">
+        <div className="date-row">
+          <div className="periods">
+            {[
+              [1, "今天"],
+              [7, "近 7 天"],
+              [30, "近 30 天"],
+            ].map(([days, label]) => (
+              <button
+                key={days}
+                onClick={() => preset(days as number)}
+                className={
+                  filters.end === today &&
+                  filters.start === daysBefore(today, (days as number) - 1)
+                    ? "selected"
+                    : ""
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="date-inputs">
+            <label>
+              开始
+              <input
+                type="date"
+                value={filters.start}
+                onChange={(e) => update("start", e.target.value)}
+              />
+            </label>
+            <span className="muted">—</span>
+            <label>
+              结束
+              <input
+                type="date"
+                value={filters.end}
+                min={filters.start}
+                onChange={(e) => update("end", e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="filter-meta">
+            {narrowed ? (
+              <button
+                className="clear"
+                onClick={() =>
+                  changeFilters({
+                    client: "",
+                    provider: "",
+                    model: "",
+                    account: "",
+                    status: "",
+                    failure_bucket: "",
+                    kind: "generate",
+                  })
+                }
+              >
+                清除筛选
+              </button>
+            ) : (
+              <span className="zone">{filters.timezone}</span>
+            )}
+          </div>
+        </div>
+        <div className="dimension-filters">
+          {(
+            [
+              ["client", "clients"],
+              ["provider", "providers"],
+              ["model", "models"],
+              ["account", "accounts"],
+            ] as const
+          ).map(([field, dim]) => (
+            <label key={field}>
+              <span>{names[dim]}</span>
+              <Select
+                ariaLabel={names[dim]}
+                value={filters[field]}
+                onChange={(value) => update(field, value)}
+                options={[
+                  { value: "", label: "全部" + names[dim] },
+                  ...(options?.[dim] || []).map((g) => ({
+                    value: g.id,
+                    label: g.name + (dim === "clients" ? " · " + g.masked : ""),
+                  })),
+                ]}
+              />
+            </label>
+          ))}
+          <label>
+            <span>结果</span>
+            <Select
+              ariaLabel="结果"
+              value={filters.failure_bucket || filters.status}
+              onChange={(value) => {
+                const isFailureBucket = Object.hasOwn(failureLabels, value);
+                changeFilters({
+                  status: isFailureBucket ? "failed" : value,
+                  failure_bucket: isFailureBucket ? value : "",
+                });
+                setSearch("");
+              }}
+              options={[
+                { value: "", label: "全部结果" },
+                { value: "success", label: "成功" },
+                { value: "failed", label: "失败" },
+                ...Object.entries(failureLabels).map(([value, label]) => ({
+                  value,
+                  label: "失败 · " + label,
+                })),
+              ]}
+            />
+          </label>
+          <label>
+            <span>调用类型</span>
+            <Select
+              ariaLabel="调用类型"
+              value={filters.kind}
+              onChange={(value) => update("kind", value)}
+              options={[
+                { value: "generate", label: "模型生成" },
+                { value: "count", label: "仅计数" },
+                { value: "all", label: "全部类型" },
+              ]}
+            />
+          </label>
+        </div>
+      </section>
+      {notice && (
+        <div className="notice" role="status">
+          <Icon name="check" />
+          {notice}
+          <button aria-label="关闭提示" onClick={() => setNotice("")}>
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="error-banner" role="alert">
+          {error}
+          {report ? "。当前显示上次统计结果。" : ""}
+          <button onClick={() => setRefresh((v) => v + 1)}>重试</button>
+        </div>
+      )}
+      {health && health.ingest_errors_since_start > 0 && (
+        <div className="error-banner" role="alert">
+          本次运行有 {health.ingest_errors_since_start}{" "}
+          条记录未成功提交，当前统计可能不完整。请检查数据目录、磁盘空间与宿主日志。
+        </div>
+      )}
+      {health && (health.retention_errors_since_start ?? 0) > 0 && (
+        <div className="error-banner" role="alert">
+          历史清理未能完成，请检查数据目录、磁盘空间与宿主日志。
+        </div>
+      )}
+      <div className="data-area">
+        <section className="kpis" aria-label="用量概览" aria-busy={loading}>
+          {[
+            [
+              "总 Token",
+              totals ? tokens(totals.total) : "—",
+              totals &&
+              unit !== "full" &&
+              tokens(totals.total) !== number(totals.total)
+                ? number(totals.total) + " Token"
+                : "宿主报告总量",
+            ],
+            [
+              "上游调用",
+              totals ? number(totals.calls) : "—",
+              "含重试与账号切换",
+            ],
+            [
+              "成功率",
+              totals?.calls
+                ? (
+                    ((totals.calls - totals.failures) / totals.calls) *
+                    100
+                  ).toFixed(1) + "%"
+                : "—",
+              totals?.calls ? number(totals.failures) + " 次失败" : "暂无调用",
+            ],
+            [
+              "平均耗时",
+              totals?.avg_latency_ms != null
+                ? formatLatency(totals.avg_latency_ms)
+                : "—",
+              "已上报耗时的调用",
+            ],
+          ].map(([label, value, sub], i) => (
+            <article
+              className={i === 0 ? "kpi kpi-primary" : "kpi"}
+              key={label}
+            >
+              <div className="kpi-label">{label}</div>
+              <div className="kpi-value">{value}</div>
+              <div className="kpi-sub">
+                {i === 0 && staleReport
+                  ? loading || !error
+                    ? "正在更新筛选结果…"
+                    : "上次统计结果"
+                  : sub}
+              </div>
+            </article>
+          ))}
+        </section>
+        <div className="chart-row">
+          <UsageTrend buckets={report?.trend ?? []} unit={unit} />
+          <ProviderShare
+            groups={report?.providers ?? []}
+            total={totals?.total ?? 0}
+            unit={unit}
+            selected={staleReport ? "" : filters.provider}
+            onSelect={(id) => update("provider", id)}
+          />
+        </div>
+        <UsageQuality
+          managementKey={key}
+          search={filterQuery}
+          refresh={refresh}
+          validDates={validDates}
+          onFailure={(failure_bucket) =>
+            showFilteredEvents({ status: "failed", failure_bucket })
+          }
+        />
+        <section className="panel details">
+          <div className="details-top">
+            <h2>用量排行与明细</h2>
+            <div className="details-controls">
+              <UsageTabs
+                view={view}
+                onChange={(next) => {
+                  if (next === view) return;
+                  setView(next);
+                  setExpanded(null);
+                  setSearch("");
+                }}
+              />
+              <div className="table-actions" role="group" aria-label="统计操作">
+                {view === "clients" && (
+                  <button
+                    type="button"
+                    aria-label="同步 Key / 备注"
+                    title="同步 Key / 备注"
+                    disabled={busy}
+                    onClick={() =>
+                      action(
+                        () => syncKeys(key),
+                        "已同步当前客户端 Key 和可读取的备注；已有历史继续保留",
+                      )
+                    }
+                  >
+                    <Icon name="key" size={15} />
+                    <span>同步 Key</span>
+                  </button>
+                )}
+                {view === "accounts" && (
+                  <button
+                    type="button"
+                    aria-label="同步账号名"
+                    title="同步账号名"
+                    disabled={busy}
+                    onClick={() =>
+                      action(
+                        () => request(key, "accounts/sync", "POST"),
+                        "已更新上游账号显示名称",
+                      )
+                    }
+                  >
+                    <Icon name="account" size={15} />
+                    <span>同步账号</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="导出 CSV"
+                  title="导出 CSV"
+                  disabled={
+                    busy || loading || !report || staleReport || !validDates
+                  }
+                  onClick={() =>
+                    action(
+                      () => downloadCSV(key, filters),
+                      "CSV 已导出，包含当前筛选条件下的调用明细",
+                      false,
+                    )
+                  }
+                >
+                  <Icon name="download" size={15} />
+                  <span>导出 CSV</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div
+            className="details-body"
+            id="usage-active-panel"
+            role="tabpanel"
+            aria-labelledby={`usage-tab-${view}`}
+            aria-busy={view === "events" ? eventsLoading : loading}
+          >
+            {view !== "events" ? (
+              <>
+                <div className="table-toolbar">
+                  <span>
+                    {number(groups.length)} 个{names[view]}
+                  </span>
+                  <input
+                    aria-label="搜索当前列表"
+                    placeholder="搜索名称或脱敏 Key…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+                {groups.length ? (
+                  <div
+                    className="rank-list"
+                    tabIndex={0}
+                    aria-label={names[view] + "排行"}
+                  >
+                    <div className="rank-head">
+                      <span>#</span>
+                      <span>{names[view]}</span>
+                      <span>总 Token / 占比</span>
+                      <span>调用 / 失败</span>
+                      <span />
+                    </div>
+                    {groups.map(({ group: g, rank }) => {
+                      const share = totals?.total
+                        ? (g.total / totals.total) * 100
+                        : 0;
+                      const open = expanded === g.id;
+                      const detailID = "usage-detail-" + rank;
+                      return (
+                        <div className="rank-entry" key={g.id}>
+                          <button
+                            className="rank-row"
+                            aria-expanded={open}
+                            aria-controls={detailID}
+                            onClick={() => setExpanded(open ? null : g.id)}
+                          >
+                            <span className="rank-index">
+                              {String(rank).padStart(2, "0")}
+                            </span>
+                            <span className="rank-name">
+                              <strong title={g.name}>{g.name}</strong>
+                              {view === "clients" && (
+                                <small className="mono">{g.masked}</small>
+                              )}
+                            </span>
+                            <span className="rank-usage">
+                              <strong title={number(g.total) + " Token"}>
+                                {tokens(g.total)}
+                              </strong>
+                              <small>
+                                {share > 0 && share < 0.1
+                                  ? "<0.1"
+                                  : share.toFixed(1)}
+                                %
+                              </small>
+                              <span className="rank-bar" aria-hidden="true">
+                                <i style={{ width: share + "%" }} />
+                              </span>
+                            </span>
+                            <span className="rank-calls">
+                              {number(g.calls)} 次
+                              {g.failures > 0 && (
+                                <small className="bad">
+                                  {number(g.failures)} 次失败
+                                </small>
+                              )}
+                            </span>
+                            <span className="rank-chevron">
+                              <Icon name="arrow" size={15} />
+                            </span>
+                          </button>
+                          <div
+                            className="rank-detail"
+                            id={detailID}
+                            hidden={!open}
+                          >
+                            <dl>
+                              {[
+                                ["输入", tokens(g.input)],
+                                ["输出", tokens(g.output)],
+                                ["推理", tokens(g.reasoning)],
+                                ["缓存读取", tokens(g.cache_read)],
+                                ["缓存创建", tokens(g.cache_write)],
+                                [
+                                  "平均耗时",
+                                  g.avg_latency_ms != null
+                                    ? formatLatency(g.avg_latency_ms)
+                                    : "—",
+                                ],
+                                [
+                                  "流式平均首字延迟",
+                                  g.avg_ttft_ms === null
+                                    ? "—"
+                                    : formatLatency(g.avg_ttft_ms),
+                                ],
+                                [
+                                  "最近调用",
+                                  g.last_used
+                                    ? formatLocalTime(
+                                        g.last_used,
+                                        filters.timezone,
+                                      )
+                                    : "—",
+                                ],
+                              ].map(([label, value]) => (
+                                <div key={label}>
+                                  <dt>{label}</dt>
+                                  <dd>{value}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                            {view === "clients" && open && validDates && (
+                              <ClientModels
+                                managementKey={key}
+                                search={query({ ...filters, client: g.id })}
+                                refresh={refresh}
+                                total={g.total}
+                                unit={unit}
+                                onSelect={(model) =>
+                                  showFilteredEvents({
+                                    client: g.id,
+                                    provider: model.provider,
+                                    model: model.model,
+                                  })
+                                }
+                              />
+                            )}
+                            <div className="rank-actions">
+                              {view === "clients" && (
+                                <>
+                                  <span className="muted">
+                                    {g.native
+                                      ? g.configured
+                                        ? "已同步配置"
+                                        : "待核对配置"
+                                      : "其他认证"}
+                                  </span>
+                                  <button
+                                    onClick={() => {
+                                      setNewName(
+                                        g.name === "未命名 Key" ? "" : g.name,
+                                      );
+                                      setEditing(g);
+                                    }}
+                                  >
+                                    <Icon name="edit" size={14} /> 修改备注
+                                  </button>
+                                </>
+                              )}
+                              <button onClick={() => drill(g)}>
+                                查看调用明细 <Icon name="arrow" size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <Empty
+                    title={search ? "没有匹配的条目" : "当前筛选下暂无用量"}
+                    text={
+                      view === "clients"
+                        ? "可先同步客户端 Key 与备注，再通过 CPA 发起模型调用。"
+                        : "调整筛选条件或等待新的调用记录。"
+                    }
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                {events?.items.length ? (
+                  <>
+                    <div
+                      className="table-scroll"
+                      ref={eventScroll}
+                      tabIndex={0}
+                      aria-label="调用明细表"
+                    >
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>时间</th>
+                            <th>客户端 Key</th>
+                            <th>供应商 / 模型</th>
+                            <th>账号</th>
+                            <th>总 Token</th>
+                            <th>输入 / 输出</th>
+                            <th>耗时</th>
+                            <th>结果</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {events.items.map((e) => (
+                            <tr key={e.id}>
+                              <td className="mono">
+                                {formatLocalTime(e.time, filters.timezone)}
+                              </td>
+                              <td>
+                                <strong>{e.client}</strong>
+                                <small className="mono">{e.masked}</small>
+                              </td>
+                              <td>
+                                <strong>{e.model}</strong>
+                                <small>
+                                  {e.provider}
+                                  {e.alias ? " · 别名 " + e.alias : ""}
+                                </small>
+                                {e.response_model &&
+                                  e.response_model !== e.model && (
+                                    <small>返回：{e.response_model}</small>
+                                  )}
+                              </td>
+                              <td>{e.account}</td>
+                              <td
+                                className="strong"
+                                title={number(e.Total) + " Token"}
+                              >
+                                {e.missing_usage ? (
+                                  <span className="muted">未报告</span>
+                                ) : (
+                                  tokens(e.Total)
+                                )}
+                              </td>
+                              <td>
+                                {tokens(e.Input)} / {tokens(e.Output)}
+                              </td>
+                              <td>
+                                {e.latency_ms > 0
+                                  ? formatLatency(e.latency_ms)
+                                  : "—"}
+                                <small>
+                                  {e.stream ? "流式" : "非流式"}
+                                  {e.ttft_ms > 0
+                                    ? " · 首字 " + formatLatency(e.ttft_ms)
+                                    : ""}
+                                </small>
+                              </td>
+                              <td>
+                                <span
+                                  className={
+                                    "status " +
+                                    (e.failed ? "failed" : "success")
+                                  }
+                                >
+                                  {e.failed
+                                    ? "失败" + (e.status ? " " + e.status : "")
+                                    : "成功"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <div className="events-placeholder">
+                    {events && (
+                      <Empty
+                        title="当前筛选下暂无调用"
+                        text="试试其他日期或筛选条件。"
+                      />
+                    )}
+                  </div>
+                )}
+                <div className="pagination">
+                  <span role="status">
+                    {eventsError ? (
+                      eventsError
+                    ) : eventsLoading || (!events && validDates) ? (
+                      "正在读取调用明细…"
+                    ) : events ? (
+                      <>
+                        共 {number(events.total)} 条 · 第 {displayedPage + 1} /{" "}
+                        {Math.max(1, Math.ceil(events.total / events.limit))} 页
+                      </>
+                    ) : (
+                      "请选择有效的日期范围"
+                    )}
+                  </span>
+                  {eventsError && (
+                    <button onClick={() => setRefresh((v) => v + 1)}>
+                      重试
+                    </button>
+                  )}
+                  {events && events.total > 0 && (
+                    <>
+                      <button
+                        disabled={eventsLoading || displayedPage === 0}
+                        onClick={() => setPage(displayedPage - 1)}
+                      >
+                        上一页
+                      </button>
+                      <button
+                        disabled={
+                          eventsLoading ||
+                          events.offset + events.limit >= events.total
+                        }
+                        onClick={() => setPage(displayedPage + 1)}
+                      >
+                        下一页
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+      <section className="reading-note">
+        <strong>统计口径</strong>
+        <p>
+          调用次数按上游执行计数，包含重试。总 Token
+          使用宿主报告值；缓存和推理可能已包含在输入或输出中，请勿将各列再次相加。这里只记录经过本
+          CPA 的用量。
+        </p>
+        {totals && totals.missing_usage > 0 && (
+          <p className="bad">
+            当前有 {number(totals.missing_usage)} 条调用未返回可用 Token
+            计数，无法据此判断其实际消耗。
+          </p>
+        )}
+      </section>
+      <footer className="footer">
+        <span>
+          统计时区 · {filters.timezone}
+          {(health?.retention_days ?? 0) > 0
+            ? ` · 保留最近 ${health?.retention_days} 天明细`
+            : ""}
+        </span>
+        <span>
+          {loading ? "正在更新…" : updated ? "更新于 " + updated : "等待数据"}
+        </span>
+      </footer>
+      <dialog
+        ref={dialog}
+        className="name-dialog"
+        onCancel={() => setEditing(null)}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (editing)
+              void action(async () => {
+                await request(key, "keys/rename", "POST", {
+                  id: editing.id,
+                  name: newName,
+                });
+                setEditing(null);
+              }, "备注已保存，历史归属保持不变");
+          }}
+        >
+          <div className="panel-heading">
+            <h2>客户端 Key 备注</h2>
+            <button
+              type="button"
+              aria-label="关闭"
+              onClick={() => setEditing(null)}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <p className="muted mono">{editing?.masked}</p>
+          <label htmlFor="key-name">备注名</label>
+          <input
+            id="key-name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            maxLength={80}
+            autoFocus
+            placeholder="例如：超超 / OpenCode / 工作电脑"
+          />
+          <p className="fineprint">
+            保存在插件数据库中，改名不会影响历史用量。
+          </p>
+          <button className="primary" disabled={busy}>
+            {busy ? "正在保存…" : "保存备注"}
+          </button>
+        </form>
+      </dialog>
+    </main>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+FROM node:24-bookworm-slim AS ui
+WORKDIR /src/web
+COPY web/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build && npm test
+
+FROM golang:1.26-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . ./
+COPY --from=ui /src/web/dist/ ./web/dist/
+RUN go test -race ./... && go vet ./...
+RUN make build && python3 scripts/native-smoke.py dist/client-usage.so
+RUN python3 scripts/package.py dist/client-usage.so linux "$(go env GOARCH)"
+
+FROM scratch AS artifacts
+COPY --from=build /src/dist/ /

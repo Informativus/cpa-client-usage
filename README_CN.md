@@ -1,0 +1,160 @@
+# CPA Client Usage
+
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.5`。
+
+插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
+
+## 已实现
+
+- 用量概览、Token／调用／失败趋势、供应商占比，以及按总 Token 排序的客户端 Key、供应商、模型和上游账号列表。单日趋势按小时展示，排行点开可查看指标和调用明细。
+- 输入、输出、推理、缓存读取、缓存创建、宿主报告总 Token、上游调用次数、失败、平均耗时、流式首字延迟和最近调用时间。
+- 可展开的质量诊断显示总耗时 P95、流式首字延迟 P95 及样本数，支持从 429、5xx 等失败分组进入调用明细。展开客户端 Key 可查看按 Token 排序的前 5 个供应商／模型组合。
+- 今天、近 7/30 天、自定义日期；可配置 IANA 时区，空白日期补零，夏令时重复小时保持区分。
+- Token 显示单位统一切换：自动、M（百万）、亿、完整整数。例如 `12.35 M`、`1.26 亿`；总量卡保留精确数值，CSV 始终导出原始整数。
+- 客户端 Key 配置及备注同步、插件内备注编辑、未使用 Key 展示、移除配置后历史保留。
+- CSV 导出包含 HTTP 状态码、首字延迟、用量缺失与流式标记，最多 10,000 条；超出时明确报错，需要缩小筛选范围，不静默截断。
+- 本地持久化、执行 ID 去重、事务写入；不保存原始 Key、请求/响应正文或完整响应头。
+- 使用 CPAMC 官方 Select 源码、样式、下拉定位与主题变量，支持键盘选择、Esc 关闭和深浅主题。
+- 可选 CPAMC 通信适配：不勾选“记住密码”也能复用当前登录；管理密钥不通过消息传给 iframe。主题和刷新使用面板顶部操作。
+
+## 安装插件
+
+使用与你**运行 CPA 的机器**一致的系统/CPU 包。管理面板在哪台电脑打开，并不能决定插件应使用哪个平台的包。
+
+以 macOS Apple Silicon 为例，停止 CPA 后解压发布包，将动态库放到 CPA 配置的插件目录：
+
+```text
+plugins/darwin/arm64/client-usage.dylib
+```
+
+Linux 对应 `plugins/linux/amd64/client-usage.so` 或 `plugins/linux/arm64/client-usage.so`。本版提供 macOS arm64、Linux amd64 和 Linux arm64 安装包。Linux 包以 Debian 12 / glibc 2.36 为构建基线。
+
+合并下面配置到现有 `config.yaml`，不要覆盖原来的账号、Key 和其他配置：
+
+```yaml
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    client-usage:
+      enabled: true
+      database_path: "./data/client-usage.sqlite"
+      timezone: "Asia/Shanghai"
+      retention_days: 0 # 0 保留全部，正数启用过期明细清理
+```
+
+确保 CPA 运行用户可以写入数据目录。相对路径基于 CPA 工作目录；Docker 建议将数据目录和插件目录挂载为持久卷。
+
+重新启动 CPA，打开管理中心 → 侧栏“插件”区域 → “用量统计”。第一次可点“同步 Key / 备注”，然后通过 CPA 发起模型调用。无需为本插件额外开启旧用量队列功能。
+
+只有装入本插件且启用后才能看到菜单。插件注册失败时查看 CPA 启动日志；不要把“动态库已加载”当成“能力注册成功”。
+
+## 与官方管理面板配合
+
+### 保留原版 CPAMC
+
+直接安装原生插件即可打开页面。需要在插件页输入一次 CPA 管理密钥，密钥只保存在本页内存中。
+
+同源情况下自动跟随父页面主题。“同步 Key / 备注”会读取 v8 客户端 Key 配置，并尝试导入当前浏览器中对应连接的 CPAMC 备注。读取不到备注时保留插件已有名称，也可以在统计表中手动改名。
+
+跨域面板无法直接读取父页面存储，不能保证备注自动导入；用下面的适配版可解决登录与备注通信。
+
+### 使用随附的 CPAMC 适配文件
+
+随附 `management-client-usage.html` 是基于官方 CPAMC 指定提交构建的完整面板，仅增加这个插件的通信桥。备份原 `management.html` 后，将它重命名为 `management.html`，放到 CPA 实际提供管理面板的静态目录。目录因你的部署方式、`MANAGEMENT_STATIC_PATH` 设置而异，不要直接覆盖一个未经确认的路径。
+
+如使用定制面板，合并：
+
+```yaml
+management:
+  disable-auto-update-panel: true
+```
+
+这样可以避免官方面板自动更新覆盖本地适配。插件采集能力不依赖这块适配：即使恢复原版面板，历史和统计仍在。
+
+希望自行维护或升级面板，可在对应 CPAMC 源码目录应用 `integrations/cpamc-client-usage.patch` 后构建：
+
+```sh
+git apply --check /path/to/cpamc-client-usage.patch
+git apply /path/to/cpamc-client-usage.patch
+bun install --frozen-lockfile
+bun run verify
+```
+
+补丁基线：`d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`。其他版本先检查补丁，不能保证直接套用。
+
+## 统计口径
+
+- **上游调用次数**：按用量事件中的执行 RequestID 去重；客户端重试、CPA 重试、切换账号可以产生多个执行。不是精确的客户端 HTTP 请求数。
+- **Token 总量**：使用 CPA 的 `TotalTokens`，不把推理、缓存再次相加。Gemini 与 Codex 的分类包含关系不相同。
+- **缺失用量**：未返回可用计数的调用保留在调用数/失败数中，并单独提示；不能据此判断它没有真实消耗。
+- **耗时**：平均耗时和 P95 只统计大于零的已上报耗时，全部未上报时显示未知。零值和缺失值在旧数据中无法区分。
+- **账号归属**：通过 AuthID/AuthIndex 识别，初始使用脱敏编号。可点“同步账号名”读取宿主提供的账号标签/邮箱；宿主没有标签时继续用编号。
+- **Key 名称**：名称不是身份，相同名称的不同 Key 分开统计；排序和改名不改变历史。轮换 Key 产生新条目。
+- **配置状态**：来自最近一次“同步 Key”快照，并非持续后台轮询；没同步时显示待核对。
+- **时间**：日期范围两端均包含所选日期；后端使用开始时刻包含、结束日期次日零点不包含的区间。
+- **同步备注**：面板的非空备注会覆盖对应插件备注；面板没有名称时保留插件名称。插件内编辑不会反向修改官方面板的浏览器备注。
+
+## 数据与可靠性
+
+原始客户端 Key 只用于内存中的身份解析，数据库保存 HMAC 标识和脱敏尾号。身份派生密钥保存在同一个 SQLite 数据库中，备份数据库即可保留身份关联。
+
+报表使用独立的只读连接和一致性快照，查询期间可继续写入。SQLite 使用 WAL 和 `synchronous=FULL`，用量回调完成前提交事务。正常重启保留已提交数据，重复投递不重复累计。宿主仍有内存事件队列，突然断电/崩溃可能丢失尚未交付到插件的事件，因此不宣称端到端绝对零丢失。
+
+可选配置 `retention_days` 控制明细保留天数，默认 `0` 保留全部。设置正数后，启动及每小时分批删除超过该天数的明细，已删除用量随之不再计入统计。Key 备注等元数据保留。删除后空闲页可复用，SQLite 文件不会立即缩小。
+
+修改 `database_path` 会切换数据库，不会自动迁移旧历史。升级前备份；运行时用 SQLite backup API/兼容工具，或者停止 CPA 后复制数据库及尚未合并的 WAL 文件，不能只复制一个仍在写入的主文件就认为备份完整。
+
+JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静态壳和接口路径。插件自身不新增公开数据接口，也不读取官方面板保存的管理密钥。
+
+## 兼容性与本次验证
+
+- CPA 源码基线：`925a45feffcf925e6dc92bbea1c25421d8a07074`（v8 main）。原生 ABI 1，使用 schema 6；更早发行版未逐版本验证。
+- CPAMC 基线：`d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`。
+- 实际加载平台包括 macOS arm64、Linux arm64，以及通过 QEMU 仿真运行的 Linux amd64。
+- Linux 两个平台已使用官方 `eceasy/cli-proxy-api` v8.1.16 容器验证插件加载、Codex/Gemini 非流式与 SSE 模拟调用、失败归属和 CSV。镜像索引摘要为 `sha256:10db1f4b32dcdbfa1b341a5b3b80260abee71be1b42b3cf10eb846984e08ba7c`。amd64 的本机性能仍需对应机器测量。
+- 已用本地模拟上游跑通实际 CPA 的 Codex/Gemini 执行器、流式与非流式请求、客户端 Key 归属、失败/缺失用量和 CSV。
+- 浏览器验证了面板内自动登录复用（未勾选记住密码）、Key/供应商筛选、Token 单位切换和官方下拉菜单。
+- 未连接你的真实 CPA 实例，没有改动你的生产配置，也没有调用真实付费模型。
+
+源码仓库为 [XuPaoYe/cpa-client-usage](https://github.com/XuPaoYe/cpa-client-usage)，安装包通过 GitHub Releases 发布。官方插件库收录申请需由维护者审核并合并。
+
+官方收录前，可在 CPA 配置中添加本插件源，然后到插件商店搜索“客户端 Key 用量统计”：
+
+```yaml
+plugins:
+  store-sources:
+    - "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/registry.json"
+```
+
+## 从源码构建
+
+需要 Go 1.26+、C 编译器、Node.js 24+、npm、Python 3。在目标平台本机执行：
+
+```sh
+make verify
+make package
+```
+
+macOS 发布包位于 `dist/client-usage_0.1.5_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+
+```sh
+docker build --output type=local,dest=dist -f Dockerfile.linux .
+python3 scripts/container-smoke.py dist/client-usage_0.1.5_linux_arm64.zip --platform linux/arm64
+```
+
+在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。
+
+若已有 CPA 二进制，可追加完整宿主测试：
+
+```sh
+python3 scripts/host-smoke.py /path/to/cli-proxy-api dist/client-usage.dylib
+```
+
+测试只使用临时目录、合成测试 Key 和 loopback 模拟上游，不需要真实 OAuth 账号。
+
+## 本版边界
+
+本版没有费用结算、每 Key 限额、自动账号调度、客户端自助登录、剩余额度查询和旧数据导入。UI 文字为中文；主题跟随面板，但尚未完整翻译为面板的其他语言。
+
+当前统计查询使用带索引的逐执行记录，高请求量实例可配置明细保留期限。测试中的吞吐和耗时取决于数据量、机器和磁盘。

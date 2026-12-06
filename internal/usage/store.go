@@ -1,0 +1,600 @@
+package usage
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+type Store struct {
+	*ReadView
+	db         *sql.DB
+	reader     *sql.DB
+	secret     []byte
+	mu         sync.Mutex
+	errors     atomic.Int64
+	accepted   atomic.Int64
+	duplicates atomic.Int64
+	opened     time.Time
+	retention  retentionWorker
+}
+
+type queryRunner interface {
+	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
+}
+
+// ReadView runs report queries on the reader pool or within one read transaction.
+type ReadView struct {
+	db queryRunner
+}
+
+func Open(path string) (*Store, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
+		return nil, err
+	}
+	// Create before opening SQLite so database and sidecars inherit private permissions.
+	file, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	_ = file.Close()
+	if err = os.Chmod(abs, 0600); err != nil {
+		return nil, err
+	}
+	u := &url.URL{Scheme: "file", Path: abs}
+	q := u.Query()
+	q.Set("_busy_timeout", "5000")
+	q.Set("_journal_mode", "WAL")
+	q.Set("_synchronous", "FULL")
+	q.Set("_foreign_keys", "on")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite3", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db, opened: time.Now().UTC()}
+	if err = s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	readerURL := *u
+	readerQuery := readerURL.Query()
+	readerQuery.Set("mode", "ro")
+	readerQuery.Set("_query_only", "true")
+	readerQuery.Del("_journal_mode")
+	readerQuery.Del("_synchronous")
+	readerURL.RawQuery = readerQuery.Encode()
+	reader, err := sql.Open("sqlite3", readerURL.String())
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	reader.SetMaxOpenConns(4)
+	if err = reader.Ping(); err != nil {
+		_ = reader.Close()
+		_ = db.Close()
+		return nil, err
+	}
+	s.reader = reader
+	s.ReadView = &ReadView{db: reader}
+	return s, nil
+}
+
+func (s *Store) migrate() error {
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > 1 {
+		return errors.New("database created by a newer plugin version")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS clients(id TEXT PRIMARY KEY,name TEXT NOT NULL DEFAULT '',masked TEXT NOT NULL,native INTEGER NOT NULL,configured INTEGER NOT NULL DEFAULT 0,first_seen INTEGER NOT NULL,last_seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,trace_id TEXT NOT NULL,at INTEGER NOT NULL,client_id TEXT NOT NULL,provider TEXT NOT NULL,executor TEXT NOT NULL,model TEXT NOT NULL,alias TEXT NOT NULL,response_model TEXT NOT NULL,account_id TEXT NOT NULL,auth_type TEXT NOT NULL,generate INTEGER NOT NULL,stream INTEGER NOT NULL,failed INTEGER NOT NULL,status INTEGER NOT NULL,latency_ms REAL NOT NULL,ttft_ms REAL NOT NULL,input INTEGER NOT NULL,output INTEGER NOT NULL,reasoning INTEGER NOT NULL,cache_read INTEGER NOT NULL,cache_write INTEGER NOT NULL,total INTEGER NOT NULL,missing_usage INTEGER NOT NULL,FOREIGN KEY(client_id) REFERENCES clients(id),FOREIGN KEY(account_id) REFERENCES accounts(id));
+CREATE INDEX IF NOT EXISTS events_at ON events(at);
+CREATE INDEX IF NOT EXISTS events_client_at ON events(client_id,at);
+CREATE INDEX IF NOT EXISTS events_provider_at ON events(provider,at);
+CREATE INDEX IF NOT EXISTS events_account_at ON events(account_id,at);
+PRAGMA user_version=1;`)
+	if err != nil {
+		return err
+	}
+	var secret []byte
+	err = tx.QueryRow("SELECT value FROM metadata WHERE key='identity_secret'").Scan(&secret)
+	if errors.Is(err, sql.ErrNoRows) {
+		secret = make([]byte, 32)
+		if _, err = rand.Read(secret); err != nil {
+			return err
+		}
+		_, err = tx.Exec("INSERT INTO metadata(key,value) VALUES('identity_secret',?)", secret)
+	}
+	if err != nil {
+		return err
+	}
+	if len(secret) != 32 {
+		return errors.New("invalid database identity secret")
+	}
+	s.secret = secret
+	return tx.Commit()
+}
+
+func (s *Store) Close() error {
+	s.ConfigureRetention(0)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return errors.Join(s.reader.Close(), s.db.Close())
+}
+func (s *Store) fingerprint(parts ...string) string {
+	h := hmac.New(sha256.New, s.secret)
+	for _, p := range parts {
+		fmt.Fprintf(h, "%d:", len(p))
+		_, _ = h.Write([]byte(p))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+func (s *Store) ClientID(key, provider string, native bool) string {
+	if key == "" {
+		return "unattributed"
+	}
+	ns := "plugin:" + provider
+	if native {
+		ns = "native"
+	}
+	return s.fingerprint("client", ns, key)
+}
+func MaskKey(key string) string {
+	r := []rune(key)
+	if len(r) < 12 {
+		return "••••••••"
+	}
+	return string(r[:3]) + "••••••" + string(r[len(r)-3:])
+}
+
+func (s *Store) Ingest(r Record) (inserted bool, err error) {
+	defer func() {
+		if err != nil {
+			s.errors.Add(1)
+		}
+	}()
+	if strings.TrimSpace(r.RequestID) == "" || len(r.RequestID) > 200 {
+		return false, errors.New("missing or invalid execution RequestID")
+	}
+	if r.RequestedAt.IsZero() {
+		return false, errors.New("missing RequestedAt")
+	}
+	for _, v := range []int64{r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, r.Detail.CachedTokens, r.Detail.CacheReadTokens, r.Detail.CacheCreationTokens, r.Detail.TotalTokens} {
+		if v < 0 || v > 1_000_000_000_000 {
+			return false, errors.New("invalid token count")
+		}
+	}
+	key := strings.TrimSpace(r.APIKey)
+	client := s.ClientID(key, r.AccessProvider, r.IsNativeKey)
+	masked := MaskKey(key)
+	if key == "" {
+		masked = "未归属 Key"
+	}
+	provider := clean(r.Provider, 120)
+	if provider == "" {
+		provider = "unknown"
+	}
+	auth := r.AuthID
+	if auth == "" {
+		auth = r.AuthIndex
+	}
+	account := s.fingerprint("account", provider, auth)
+	accountName := provider + " · " + account[:8]
+	if auth == "" {
+		accountName = "未归属账号"
+	}
+	model := clean(r.Model, 300)
+	if model == "" {
+		model = "unknown"
+	}
+	generate := r.Generate == nil || *r.Generate
+	cacheRead := r.Detail.CacheReadTokens
+	if cacheRead == 0 {
+		cacheRead = r.Detail.CachedTokens
+	}
+	// TotalTokens is authoritative. Never add cache/reasoning subcategories to it.
+	missing := r.Detail.TotalTokens == 0 && r.Detail.InputTokens == 0 && r.Detail.OutputTokens == 0 && r.Detail.ReasoningTokens == 0 && cacheRead == 0 && r.Detail.CacheCreationTokens == 0
+	latency, ttft := float64(r.Latency)/float64(time.Millisecond), float64(r.TTFT)/float64(time.Millisecond)
+	if latency < 0 {
+		latency = 0
+	}
+	if ttft < 0 {
+		ttft = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return false, e
+	}
+	defer tx.Rollback()
+	_, e = tx.Exec(`INSERT INTO clients(id,masked,native,first_seen,last_seen) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, client, masked, r.IsNativeKey, r.RequestedAt.UnixMilli(), r.RequestedAt.UnixMilli())
+	if e != nil {
+		return false, e
+	}
+	_, e = tx.Exec("INSERT INTO accounts(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING", account, accountName)
+	if e != nil {
+		return false, e
+	}
+	result, e := tx.Exec(`INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, r.RequestID, clean(r.TraceID, 100), r.RequestedAt.UnixMilli(), client, provider, clean(r.ExecutorType, 120), model, clean(r.Alias, 300), clean(r.ResponseModel, 300), account, clean(r.AuthType, 80), generate, r.Stream, r.Failed, r.Failure.StatusCode, latency, ttft, r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens, missing)
+	if e != nil {
+		return false, e
+	}
+	n, e := result.RowsAffected()
+	if e != nil {
+		return false, e
+	}
+	if n > 0 {
+		_, e = tx.Exec("UPDATE clients SET first_seen=CASE WHEN first_seen=0 THEN ? ELSE MIN(first_seen,?) END,last_seen=MAX(last_seen,?) WHERE id=?", r.RequestedAt.UnixMilli(), r.RequestedAt.UnixMilli(), r.RequestedAt.UnixMilli(), client)
+		if e != nil {
+			return false, e
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		return false, e
+	}
+	if n > 0 {
+		s.accepted.Add(1)
+	} else {
+		s.duplicates.Add(1)
+	}
+	return n > 0, nil
+}
+
+type KeyInput struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+func (s *Store) SyncKeys(keys []KeyInput) error {
+	if len(keys) > 2000 {
+		return errors.New("too many keys")
+	}
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if strings.TrimSpace(k.Key) == "" || len(k.Key) > 4096 {
+			return errors.New("invalid key")
+		}
+		id := s.ClientID(strings.TrimSpace(k.Key), "", true)
+		if seen[id] {
+			return errors.New("duplicate key")
+		}
+		seen[id] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE clients SET configured=0 WHERE native=1"); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		key := strings.TrimSpace(k.Key)
+		id := s.ClientID(key, "", true)
+		name := clean(k.Name, 80)
+		_, err = tx.Exec(`INSERT INTO clients(id,name,masked,native,configured,first_seen,last_seen) VALUES(?,?,?,1,1,0,0) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE clients.name END,configured=1`, id, name, MaskKey(key))
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Rename(id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len([]rune(name)) > 80 {
+		return errors.New("name is too long")
+	}
+	res, err := s.db.Exec("UPDATE clients SET name=? WHERE id=?", clean(name, 80), id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("unknown client")
+	}
+	return nil
+}
+
+func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, Label, Email string }) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, a := range entries {
+		p := a.Provider
+		if p == "" {
+			p = a.Type
+		}
+		name := clean(a.Label, 80)
+		if name == "" {
+			name = clean(a.Email, 100)
+		}
+		if name == "" {
+			continue
+		}
+		id := s.fingerprint("account", p, a.ID)
+		_, err = tx.Exec("UPDATE accounts SET name=? WHERE id=?", name, id)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Health() map[string]any {
+	return map[string]any{
+		"version": "0.1.5", "opened_at": s.opened.Format(time.RFC3339),
+		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
+		"ingest_errors_since_start": s.errors.Load(), "storage": "SQLite WAL / synchronous FULL",
+		"counting": "upstream executions", "quota_available": false,
+		"retention_days": s.retention.days.Load(), "pruned_since_start": s.retention.pruned.Load(),
+		"retention_errors_since_start": s.retention.errors.Load(),
+	}
+}
+
+// Snapshot keeps related queries consistent while SQLite WAL permits concurrent writes.
+func (s *Store) Snapshot() (*ReadView, func(), error) {
+	tx, err := s.reader.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &ReadView{db: tx}, func() { _ = tx.Rollback() }, nil
+}
+
+func where(f Filter) (string, []any) {
+	parts := []string{"e.at>=?", "e.at<?"}
+	args := []any{f.Start.UnixMilli(), f.End.UnixMilli()}
+	for _, p := range []struct{ column, value string }{{"client_id", f.Client}, {"provider", f.Provider}, {"model", f.Model}, {"account_id", f.Account}} {
+		if p.value != "" {
+			parts = append(parts, "e."+p.column+"=?")
+			args = append(args, p.value)
+		}
+	}
+	if f.Status != "" {
+		parts = append(parts, "e.failed=?")
+		args = append(args, f.Status == "failed")
+	}
+	if f.FailureBucket != "" {
+		parts = append(parts, "e.failed=1", failureBucketSQL+"=?")
+		args = append(args, f.FailureBucket)
+	}
+	if f.Kind != "all" {
+		parts = append(parts, "e.generate=?")
+		args = append(args, f.Kind != "count")
+	}
+	return " WHERE " + strings.Join(parts, " AND "), args
+}
+
+const aggregate = `COUNT(*),COALESCE(SUM(e.failed),0),COALESCE(SUM(e.input),0),COALESCE(SUM(e.output),0),COALESCE(SUM(e.reasoning),0),COALESCE(SUM(e.cache_read),0),COALESCE(SUM(e.cache_write),0),COALESCE(SUM(e.total),0),COALESCE(SUM(e.missing_usage),0),AVG(CASE WHEN e.latency_ms>0 THEN e.latency_ms END),AVG(CASE WHEN e.stream=1 AND e.ttft_ms>0 THEN e.ttft_ms END)`
+
+func totalsTargets(t *Totals) []any {
+	return []any{&t.Calls, &t.Failures, &t.Input, &t.Output, &t.Reasoning, &t.CacheRead, &t.CacheWrite, &t.Total, &t.MissingUsage, &t.AvgLatency, &t.AvgTTFT}
+}
+func (s *ReadView) Summary(f Filter) (Totals, error) {
+	w, a := where(f)
+	var t Totals
+	err := s.db.QueryRow("SELECT "+aggregate+" FROM events e"+w, a...).Scan(totalsTargets(&t)...)
+	return t, err
+}
+
+func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
+	column := ""
+	switch dimension {
+	case "clients":
+		column = "client_id"
+	case "providers":
+		column = "provider"
+	case "models":
+		column = "model"
+	case "accounts":
+		column = "account_id"
+	default:
+		return nil, errors.New("invalid dimension")
+	}
+	w, a := where(f)
+	rows, err := s.db.Query("SELECT e."+column+",MAX(e.at),"+aggregate+" FROM events e"+w+" GROUP BY e."+column+" ORDER BY SUM(e.total) DESC,e."+column, a...)
+	if err != nil {
+		return nil, err
+	}
+	groups := []Group{}
+	for rows.Next() {
+		var g Group
+		var last int64
+		targets := append([]any{&g.ID, &last}, totalsTargets(&g.Totals)...)
+		if err = rows.Scan(targets...); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		g.Name = g.ID
+		g.LastUsed = time.UnixMilli(last).UTC().Format(time.RFC3339Nano)
+		groups = append(groups, g)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if dimension == "clients" {
+		meta, err := s.db.Query("SELECT id,name,masked,native,configured FROM clients ORDER BY first_seen,id")
+		if err != nil {
+			return nil, err
+		}
+		defer meta.Close()
+		index := map[string]int{}
+		for i, g := range groups {
+			index[g.ID] = i
+		}
+		for meta.Next() {
+			var id, name, masked string
+			var native, configured bool
+			if err = meta.Scan(&id, &name, &masked, &native, &configured); err != nil {
+				return nil, err
+			}
+			i, ok := index[id]
+			if !ok {
+				if f.Client != "" && f.Client != id {
+					continue
+				}
+				if !configured {
+					continue
+				}
+				groups = append(groups, Group{ID: id})
+				i = len(groups) - 1
+			}
+			groups[i].Name = name
+			if name == "" {
+				groups[i].Name = "未命名 Key"
+			}
+			groups[i].Masked = masked
+			groups[i].Native = native
+			groups[i].Configured = configured
+		}
+		if err = meta.Err(); err != nil {
+			return nil, err
+		}
+	} else if dimension == "accounts" {
+		for i := range groups {
+			_ = s.db.QueryRow("SELECT name FROM accounts WHERE id=?", groups[i].ID).Scan(&groups[i].Name)
+		}
+	}
+	return groups, nil
+}
+
+type Bucket struct {
+	At                                                        string `json:"at"`
+	Calls, Failed, Input, Output, Reasoning, CacheRead, Total int64
+}
+
+func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
+	w, a := where(f)
+	// Aggregate on the UTC hour first, then map through the actual IANA zone in Go.
+	// This supports DST and non-integer-hour offsets without SQLite timezone globals.
+	rows, err := s.db.Query("SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM events e"+w+" GROUP BY e.at/60000 ORDER BY e.at/60000", a...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	loc, err := time.LoadLocation(f.Timezone)
+	if err != nil {
+		return nil, err
+	}
+	buckets := map[string]*Bucket{}
+	for rows.Next() {
+		var ms int64
+		var b Bucket
+		if err = rows.Scan(&ms, &b.Calls, &b.Failed, &b.Input, &b.Output, &b.Reasoning, &b.CacheRead, &b.Total); err != nil {
+			return nil, err
+		}
+		t := time.UnixMilli(ms).In(loc)
+		format := "2006-01-02"
+		if f.Bucket == "hour" {
+			format = "2006-01-02T15:00-07:00"
+		}
+		key := t.Format(format)
+		old, ok := buckets[key]
+		if !ok {
+			old = &Bucket{At: key}
+			buckets[key] = old
+		}
+		old.Calls += b.Calls
+		old.Failed += b.Failed
+		old.Input += b.Input
+		old.Output += b.Output
+		old.Reasoning += b.Reasoning
+		old.CacheRead += b.CacheRead
+		old.Total += b.Total
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []Bucket{}
+	start := f.Start.In(loc)
+	if f.Bucket == "day" {
+		start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+	} else {
+		start = start.Add(-time.Duration(start.Minute())*time.Minute - time.Duration(start.Second())*time.Second - time.Duration(start.Nanosecond()))
+	}
+	for at := start; at.Before(f.End); {
+		format := "2006-01-02"
+		if f.Bucket == "hour" {
+			format = "2006-01-02T15:00-07:00"
+		}
+		key := at.Format(format)
+		if bucket, ok := buckets[key]; ok {
+			out = append(out, *bucket)
+		} else {
+			out = append(out, Bucket{At: key})
+		}
+		if f.Bucket == "day" {
+			at = at.AddDate(0, 0, 1)
+		} else {
+			at = at.Add(time.Hour)
+		}
+	}
+	return out, nil
+}
+
+func (s *ReadView) Events(f Filter) ([]Event, int64, error) {
+	w, a := where(f)
+	var count int64
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM events e"+w, a...).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	args := append(append([]any{}, a...), f.Limit, f.Offset)
+	rows, err := s.db.Query(`SELECT e.id,e.at,e.client_id,c.name,c.masked,e.provider,e.model,e.alias,e.response_model,a.name,e.failed,e.status,e.generate,e.stream,e.latency_ms,e.ttft_ms,e.input,e.output,e.reasoning,e.cache_read,e.cache_write,e.total,e.missing_usage FROM events e JOIN clients c ON c.id=e.client_id JOIN accounts a ON a.id=e.account_id`+w+" ORDER BY e.at DESC,e.id DESC LIMIT ? OFFSET ?", args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	events := []Event{}
+	for rows.Next() {
+		var e Event
+		var at int64
+		if err = rows.Scan(&e.ID, &at, &e.ClientID, &e.Client, &e.Masked, &e.Provider, &e.Model, &e.Alias, &e.ResponseModel, &e.Account, &e.Failed, &e.Status, &e.Generate, &e.Stream, &e.Latency, &e.TTFT, &e.Input, &e.Output, &e.Reasoning, &e.CacheRead, &e.CacheWrite, &e.Total, &e.MissingUsage); err != nil {
+			return nil, 0, err
+		}
+		e.Time = time.UnixMilli(at).UTC().Format(time.RFC3339Nano)
+		if e.Client == "" {
+			e.Client = "未命名 Key"
+		}
+		events = append(events, e)
+	}
+	return events, count, rows.Err()
+}

@@ -1,0 +1,380 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+
+export type Totals = {
+  calls: number;
+  failures: number;
+  input: number;
+  output: number;
+  reasoning: number;
+  cache_read: number;
+  cache_write: number;
+  total: number;
+  missing_usage: number;
+  avg_latency_ms: number | null;
+  avg_ttft_ms: number | null;
+};
+export type Group = Totals & {
+  id: string;
+  name: string;
+  masked?: string;
+  native: boolean;
+  configured: boolean;
+  last_used?: string;
+};
+export type Dimension = "clients" | "providers" | "models" | "accounts";
+export type Bucket = {
+  at: string;
+  Calls: number;
+  Failed: number;
+  Input: number;
+  Output: number;
+  Reasoning: number;
+  CacheRead: number;
+  Total: number;
+};
+export type Report = {
+  totals: Totals;
+  trend: Bucket[];
+  clients: Group[];
+  providers: Group[];
+  models: Group[];
+  accounts: Group[];
+  options: Record<Dimension, Group[]>;
+  health: Health;
+  timezone: string;
+};
+export type Health = {
+  version: string;
+  ingest_errors_since_start: number;
+  committed_since_start: number;
+  duplicates_since_start: number;
+  opened_at: string;
+  timezone?: string;
+  retention_days?: number;
+  retention_errors_since_start?: number;
+};
+export type UsageEvent = {
+  id: string;
+  time: string;
+  client_id: string;
+  client: string;
+  masked: string;
+  provider: string;
+  model: string;
+  alias: string;
+  response_model: string;
+  account: string;
+  failed: boolean;
+  status: number;
+  generate: boolean;
+  stream: boolean;
+  latency_ms: number;
+  ttft_ms: number;
+  Input: number;
+  Output: number;
+  Reasoning: number;
+  CacheRead: number;
+  CacheWrite: number;
+  Total: number;
+  missing_usage: boolean;
+};
+export type EventPage = {
+  items: UsageEvent[];
+  total: number;
+  offset: number;
+  limit: number;
+};
+export type Filters = {
+  start: string;
+  end: string;
+  timezone: string;
+  client: string;
+  provider: string;
+  model: string;
+  account: string;
+  status: string;
+  failure_bucket: string;
+  kind: string;
+};
+export type Boot = { api: string; timezone: string; version: string };
+declare global {
+  interface Window {
+    __CPA_USAGE__: Boot;
+  }
+}
+export const boot = window.__CPA_USAGE__;
+export class APIError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+type BridgeReply = {
+  channel: "cpa-client-usage";
+  version: 1;
+  id: string;
+  ok: boolean;
+  body?: unknown;
+  status?: number;
+  error?: string;
+};
+let bridge = false;
+let serial = 0;
+const waiting = new Map<
+  string,
+  {
+    resolve: (v: unknown) => void;
+    reject: (e: Error) => void;
+    cleanup: () => void;
+  }
+>();
+const parentOrigin = (() => {
+  try {
+    return new URL(document.referrer).origin;
+  } catch {
+    return location.origin;
+  }
+})();
+export function resetBridge() {
+  bridge = false;
+  for (const p of waiting.values()) {
+    p.cleanup();
+    p.reject(new Error("面板连接已改变"));
+  }
+  waiting.clear();
+}
+export function initBridge(
+  onContext: (v: { theme?: string; language?: string }) => void,
+  onLogout: () => void,
+  onRefresh: () => void,
+) {
+  const listener = (e: MessageEvent) => {
+    if (e.source !== window.parent || e.origin !== parentOrigin) return;
+    const v = e.data;
+    if (!v || v.channel !== "cpa-client-usage" || v.version !== 1) return;
+    if (v.type === "context") {
+      bridge = true;
+      onContext(v);
+      return;
+    }
+    if (v.type === "refresh" && bridge) {
+      onRefresh();
+      return;
+    }
+    if (v.type === "disconnect") {
+      resetBridge();
+      onLogout();
+      return;
+    }
+    const msg = v as BridgeReply,
+      p = waiting.get(msg.id);
+    if (!p) return;
+    waiting.delete(msg.id);
+    p.cleanup();
+    if (msg.ok) p.resolve(msg.body);
+    else p.reject(new APIError(msg.error || "面板请求失败", msg.status || 500));
+  };
+  window.addEventListener("message", listener);
+  if (window.parent !== window)
+    window.parent.postMessage(
+      { channel: "cpa-client-usage", version: 1, type: "hello" },
+      parentOrigin,
+    );
+  return () => {
+    window.removeEventListener("message", listener);
+    resetBridge();
+  };
+}
+export function hasBridge() {
+  return bridge;
+}
+export function bridgeRequest<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const id = String(++serial);
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      waiting.delete(id);
+      cleanup();
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      cleanup();
+      reject(new Error("面板请求超时，请刷新页面"));
+    }, 15000);
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    waiting.set(id, { resolve: (v) => resolve(v as T), reject, cleanup });
+    window.parent.postMessage(
+      {
+        channel: "cpa-client-usage",
+        version: 1,
+        type: "request",
+        id,
+        path,
+        method,
+        body,
+      },
+      parentOrigin,
+    );
+  });
+}
+export async function request<T>(
+  key: string,
+  path: string,
+  method = "GET",
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (bridge) return bridgeRequest<T>(path, method, body, signal);
+  const response = await fetch(boot.api + "/" + path, {
+    method,
+    signal,
+    headers: {
+      Authorization: "Bearer " + key,
+      "Content-Type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "omit",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let error = "查询失败，请稍后重试";
+    try {
+      error = (await response.json()).error || error;
+    } catch {}
+    if (response.status === 401) error = "管理密钥无效或登录已失效";
+    throw new APIError(error, response.status);
+  }
+  return response.json() as Promise<T>;
+}
+export function query(f: Filters) {
+  return new URLSearchParams(
+    Object.entries(f).filter(([, v]) => v !== ""),
+  ).toString();
+}
+export function number(n: number) {
+  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(n);
+}
+export function compact(n: number) {
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+  return number(n);
+}
+export function dateInZone(date: Date, timezone: string) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+export function daysBefore(day: string, n: number) {
+  const d = new Date(day + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Read existing panel names only on explicit import. Never read its saved management key.
+function decodePanelNames(raw: string): unknown {
+  if (!raw.startsWith("enc::v2::")) {
+    if (raw.startsWith("enc::")) return {};
+    return JSON.parse(raw);
+  }
+  const salt = new TextEncoder().encode(
+      "cli-proxy-api-webui::secure-storage|" + location.host,
+    ),
+    bytes = Uint8Array.from(atob(raw.slice(9)), (c) => c.charCodeAt(0));
+  for (let i = 0; i < bytes.length; i++) bytes[i] ^= salt[i % salt.length];
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+export async function syncKeys(key: string) {
+  if (bridge) return bridgeRequest("keys/sync", "POST", { from_panel: true });
+  const prefix = boot.api.slice(0, boot.api.indexOf("/v0/management"));
+  const response = await fetch(
+    prefix + "/v8/management/config/access/api-keys",
+    {
+      headers: { Authorization: "Bearer " + key },
+      cache: "no-store",
+      credentials: "omit",
+    },
+  );
+  if (!response.ok)
+    throw new APIError(
+      "无法读取 v8 客户端 Key 配置，请核对 CPA 版本",
+      response.status,
+    );
+  const raw: unknown = await response.json();
+  if (!Array.isArray(raw) || !raw.every((v) => typeof v === "string"))
+    throw new Error("客户端 Key 配置格式不受支持");
+  let names: Record<string, string> = {};
+  let apiBase = location.origin + prefix;
+  try {
+    if (window.parent !== window) {
+      const doc = window.parent.document;
+      void doc;
+      apiBase = new URL(window.parent.location.href).origin + prefix;
+    }
+    const saved = localStorage.getItem("api-key-names:v1:" + apiBase);
+    if (saved) {
+      const value = decodePanelNames(saved);
+      if (value && typeof value === "object" && !Array.isArray(value))
+        names = value as Record<string, string>;
+    }
+  } catch {}
+  const keys = raw.map((value) => {
+    const hash = bytesToHex(
+      sha256(
+        new TextEncoder().encode(
+          JSON.stringify(["api-key-name", apiBase, value]),
+        ),
+      ),
+    );
+    return {
+      key: value,
+      name: typeof names[hash] === "string" ? names[hash] : "",
+    };
+  });
+  await request(key, "keys/sync", "POST", { keys });
+}
+
+export async function downloadCSV(key: string, filters: Filters) {
+  let csv: string;
+  if (bridge) {
+    csv = await bridgeRequest<string>("export?" + query(filters));
+  } else {
+    const res = await fetch(boot.api + "/export?" + query(filters), {
+      headers: { Authorization: "Bearer " + key },
+      cache: "no-store",
+      credentials: "omit",
+    });
+    if (!res.ok) {
+      let message = "导出失败";
+      try {
+        message = (await res.json()).error || message;
+      } catch {}
+      throw new APIError(message, res.status);
+    }
+    csv = await res.text();
+  }
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    url = URL.createObjectURL(blob),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = "client-usage-" + filters.start + "_" + filters.end + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -1,0 +1,259 @@
+import { useId, useRef, useState } from "react";
+import { number, type Bucket, type Group } from "./api";
+import { formatTokens, type TokenUnit } from "./format";
+
+const providerNames: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  gemini: "Gemini",
+  openai: "OpenAI",
+  antigravity: "Antigravity",
+};
+
+export function UsageTrend({
+  buckets,
+  unit,
+}: {
+  buckets: Bucket[];
+  unit: TokenUnit;
+}) {
+  const heading = useId();
+  const chart = useRef<HTMLDivElement>(null);
+  const [metric, setMetric] = useState<"Total" | "Calls" | "Failed">("Total");
+  const [active, setActive] = useState<number | null>(null);
+  const peak = buckets.reduce(
+    (best, bucket, i) =>
+      bucket[metric] >= (buckets[best]?.[metric] ?? 0) ? i : best,
+    0,
+  );
+  const index = active !== null && active < buckets.length ? active : peak;
+  const selected = buckets[index];
+  const peakValue = buckets[peak]?.[metric] ?? 0;
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, peakValue / 4)));
+  const step = Math.ceil(peakValue / (4 * magnitude)) * magnitude || 1;
+  const max = step * 4;
+  const hourly = Boolean(selected?.at.includes("T"));
+  const format =
+    metric === "Total" ? (value: number) => formatTokens(value, unit) : number;
+  const shortDate = (bucket: Bucket) =>
+    hourly ? bucket.at.slice(11, 16) : bucket.at.slice(5).replace("-", "/");
+  const fullDate = (bucket: Bucket) => bucket.at.replace("T", " ");
+  const tickIndices = Array.from(
+    new Set(
+      Array.from({ length: Math.min(5, buckets.length) }, (_, i) =>
+        Math.round(
+          (i * (buckets.length - 1)) /
+            Math.max(1, Math.min(4, buckets.length - 1)),
+        ),
+      ),
+    ),
+  );
+
+  return (
+    <section
+      className="panel trend-panel"
+      data-metric={metric}
+      aria-labelledby={heading}
+    >
+      <div className="panel-heading">
+        <h2 id={heading}>用量趋势</h2>
+        <div className="periods chart-mode" role="group" aria-label="趋势指标">
+          {(
+            [
+              ["Total", "Token"],
+              ["Calls", "调用"],
+              ["Failed", "失败"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={metric === id}
+              className={metric === id ? "selected" : ""}
+              onClick={() => {
+                setMetric(id);
+                setActive(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {selected ? (
+        <>
+          <div className="trend-readout">
+            <strong title={number(selected[metric])}>
+              {format(selected[metric])}{" "}
+              <small>{metric === "Total" ? "Token" : "次"}</small>
+            </strong>
+            <span>
+              {active === null && peakValue > 0 ? "峰值 · " : ""}
+              {fullDate(selected)}
+            </span>
+          </div>
+          <div
+            className="trend-chart"
+            aria-label={hourly ? "每小时用量" : "每日用量"}
+          >
+            <div className="trend-axis" aria-hidden="true">
+              {[4, 3, 2, 1, 0].map((tick) => (
+                <span key={tick}>{format(step * tick)}</span>
+              ))}
+            </div>
+            <div
+              className="trend-plot"
+              ref={chart}
+              onMouseLeave={() => setActive(null)}
+            >
+              <div className="trend-grid" aria-hidden="true">
+                {[4, 3, 2, 1, 0].map((tick) => (
+                  <i key={tick} />
+                ))}
+              </div>
+              <div className="trend-columns">
+                {buckets.map((bucket, i) => (
+                  <button
+                    type="button"
+                    className={
+                      i === index && (active !== null || peakValue > 0)
+                        ? "trend-cell selected"
+                        : "trend-cell"
+                    }
+                    key={bucket.at}
+                    tabIndex={i === index ? 0 : -1}
+                    aria-label={`${fullDate(bucket)}，${number(bucket.Total)} Token，${number(bucket.Calls)} 次调用，${number(bucket.Failed)} 次失败`}
+                    onMouseEnter={() => setActive(i)}
+                    onFocus={() => setActive(i)}
+                    onBlur={() => setActive(null)}
+                    onClick={() => setActive(i)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "ArrowLeft" &&
+                        event.key !== "ArrowRight"
+                      )
+                        return;
+                      event.preventDefault();
+                      const next = i + (event.key === "ArrowLeft" ? -1 : 1);
+                      chart.current?.querySelectorAll("button")[next]?.focus();
+                    }}
+                  >
+                    <span
+                      style={{ height: `${(bucket[metric] / max) * 100}%` }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="trend-dates" aria-hidden="true">
+              {tickIndices.map((i) => (
+                <span
+                  key={i}
+                  style={{
+                    left: `clamp(17px, ${((i + 0.5) / buckets.length) * 100}%, calc(100% - 17px))`,
+                  }}
+                >
+                  {shortDate(buckets[i])}
+                </span>
+              ))}
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="chart-placeholder">暂无趋势数据</div>
+      )}
+    </section>
+  );
+}
+
+const ringColors = [
+  "#739ee2",
+  "#a896de",
+  "#58ad9b",
+  "#d9a665",
+  "#cd8ba3",
+  "#7499a9",
+];
+const namedColors: Record<string, string> = {
+  codex: ringColors[0],
+  gemini: ringColors[1],
+  claude: ringColors[3],
+};
+
+export function ProviderShare({
+  groups,
+  total,
+  unit,
+  selected,
+  onSelect,
+}: {
+  groups: Group[];
+  total: number;
+  unit: TokenUnit;
+  selected: string;
+  onSelect: (id: string) => void;
+}) {
+  const heading = useId();
+  let offset = 0;
+  const entries = [...groups]
+    .sort((a, b) => b.total - a.total || b.calls - a.calls)
+    .map((group, i) => ({
+      group,
+      color: namedColors[group.id] ?? ringColors[(i + 2) % ringColors.length],
+      share: total ? (group.total / total) * 100 : 0,
+    }));
+  const slices = entries
+    .filter(({ share }) => share > 0)
+    .map(({ color, share }) => {
+      const start = offset;
+      offset += share;
+      return `${color} ${start}% ${Math.min(offset, 100)}%`;
+    });
+
+  return (
+    <section className="panel provider-panel" aria-labelledby={heading}>
+      <div className="panel-heading">
+        <h2 id={heading}>供应商占比</h2>
+        <span className="chart-caption">按总 Token</span>
+      </div>
+      <div
+        className="share-ring"
+        style={
+          slices.length
+            ? { background: `conic-gradient(${slices.join(",")})` }
+            : undefined
+        }
+      >
+        <div>
+          <strong title={number(total)}>{formatTokens(total, unit)}</strong>
+          <span>总 Token</span>
+        </div>
+      </div>
+      {entries.length ? (
+        <div className="share-list">
+          {entries.map(({ group, color, share }) => (
+            <button
+              aria-pressed={selected === group.id}
+              className="share-entry"
+              key={group.id}
+              onClick={() => onSelect(selected === group.id ? "" : group.id)}
+            >
+              <i style={{ background: color }} />
+              <span className="share-name" title={group.name}>
+                {providerNames[group.id] ?? group.name}
+              </span>
+              <strong title={number(group.total)}>
+                {formatTokens(group.total, unit)}
+              </strong>
+              <span className="share-percent">
+                {share > 0 && share < 0.1 ? "<0.1" : share.toFixed(1)}%
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="share-empty">暂无供应商用量</p>
+      )}
+    </section>
+  );
+}

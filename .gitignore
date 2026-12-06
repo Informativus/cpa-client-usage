@@ -1,0 +1,9 @@
+/dist/
+/web/node_modules/
+*.sqlite*
+*.db*
+*.secret
+*.log
+.DS_Store
+__pycache__/
+*.pyc

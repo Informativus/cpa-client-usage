@@ -1,0 +1,15 @@
+# Merge this block into your existing CPA config; do not replace the whole file.
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    client-usage:
+      enabled: true
+      database_path: "./data/client-usage.sqlite"
+      timezone: "Asia/Shanghai"
+      # 0 preserves all history. Set a positive day count to delete older events.
+      retention_days: 0
+
+# If using the optional customized management.html, merge this setting too.
+# management:
+#   disable-auto-update-panel: true

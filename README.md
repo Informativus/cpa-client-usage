@@ -1,0 +1,79 @@
+# CPA Client Usage
+
+Per-client API key usage analytics for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).
+
+[中文安装与使用说明](README_CN.md)
+
+The native plugin records upstream execution events in SQLite and serves a dashboard inside the management center. Filter by client key, provider, model, account, date, and outcome. The dashboard includes token and call trends, provider share, client rankings, P95 latency and streaming time to first token, HTTP failure groups, and CSV export.
+
+## Install
+
+Download the archive matching the **CPA server's** platform from [Releases](https://github.com/XuPaoYe/cpa-client-usage/releases). Verified platforms are Linux amd64, Linux arm64, and macOS arm64. Linux libraries target Debian 12 / glibc 2.36.
+
+Extract the library into the corresponding plugin directory, for example:
+
+```text
+plugins/linux/amd64/client-usage.so
+plugins/linux/arm64/client-usage.so
+plugins/darwin/arm64/client-usage.dylib
+```
+
+Merge this block into the existing CPA configuration:
+
+```yaml
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    client-usage:
+      enabled: true
+      database_path: "./data/client-usage.sqlite"
+      timezone: "Asia/Shanghai"
+      retention_days: 0
+```
+
+Restart CPA and open **用量统计** in the management center's plugin section. The dashboard currently uses Chinese labels.
+
+To install through the store before the official listing is merged, add this plugin source and search for **CPA Client Usage**:
+
+```yaml
+plugins:
+  store-sources:
+    - "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/registry.json"
+```
+
+The original management panel requires entering the management key in the plugin page. The optional [panel patch](integrations/cpamc-client-usage.patch) enables reuse of the panel's current login and header refresh controls. Its baseline and installation details are in the [Chinese guide](README_CN.md).
+
+## Accounting and storage
+
+- Calls count deduplicated **upstream executions**, including retries and account switches.
+- Total tokens use CPA's reported total. Cache and reasoning counters can overlap with input or output counters.
+- Missing usage remains visible in call and failure counts.
+- Average latency and P95 exclude missing or zero measurements. Streaming TTFT uses reported positive measurements from streaming executions.
+- The database stores HMAC key identifiers and masked key suffixes. Raw keys, request bodies, response bodies, and response headers are not persisted.
+- WAL read snapshots allow report queries alongside ingestion. Event delivery still depends on the CPA host's in-memory queue.
+- The default retention setting preserves all history. A positive day count enables irreversible cleanup of expired events, which removes those events from reports.
+
+## Build and validate
+
+Requires Go 1.26+, a C compiler, Node.js 24+, npm, and Python 3.
+
+```sh
+make verify
+make package
+```
+
+Build Linux packages with the Debian 12 toolchain:
+
+```sh
+docker build --output type=local,dest=dist -f Dockerfile.linux .
+python3 scripts/container-smoke.py dist/client-usage_0.1.5_linux_amd64.zip --platform linux/amd64
+```
+
+Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.
+
+Compatibility was checked against CPA v8.1.16 and CPAMC commit d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d. See the [validation record](docs/VALIDATION_CN.md) for test scope.
+
+## License
+
+MIT. See [third-party notices](THIRD_PARTY_NOTICES.md) for the management panel components and dependency licenses.

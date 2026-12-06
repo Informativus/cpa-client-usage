@@ -1,0 +1,149 @@
+package plugin
+
+import (
+	"encoding/base64"
+	"encoding/csv"
+	"encoding/json"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testRuntime(t *testing.T) *Runtime {
+	t.Helper()
+	r := &Runtime{}
+	if err := r.Configure(filepath.Join(t.TempDir(), "stats.sqlite"), "Asia/Shanghai", 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	return r
+}
+func decode(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestNativeRPCRegistrationAndRouteContract(t *testing.T) {
+	r := testRuntime(t)
+	payload, _ := json.Marshal(map[string]any{"schema_version": 11, "config_yaml": []byte("database_path: " + r.path + "\ntimezone: Asia/Shanghai\n")})
+	result := decode(t, r.Call("plugin.register", payload))
+	if result["ok"] != true {
+		t.Fatal(result)
+	}
+	p := result["result"].(map[string]any)
+	metadata := p["metadata"].(map[string]any)
+	for _, field := range []string{"Name", "Version", "Author", "GitHubRepository"} {
+		if metadata[field] == nil || metadata[field] == "" {
+			t.Fatalf("host requires metadata %s", field)
+		}
+	}
+	if p["schema_version"] != float64(6) {
+		t.Fatal(p)
+	}
+	caps := p["capabilities"].(map[string]any)
+	if caps["usage_plugin"] != true || caps["management_api"] != true {
+		t.Fatal(caps)
+	}
+	reg := decode(t, r.Call("management.register", []byte(`{"BasePath":"/v0/management","ResourceBasePath":"/v0/resource/plugins/client-usage"}`)))
+	if reg["ok"] != true {
+		t.Fatal(reg)
+	}
+	resp := r.Handle(Request{Method: "GET", Path: "/v0/resource/plugins/client-usage/dashboard"})
+	if resp.StatusCode != 200 || strings.Contains(string(resp.Body), "__CPA_BOOT__") {
+		t.Fatal("dashboard boot injection failed")
+	}
+}
+
+func TestPublicResourceIsOnlyStaticShell(t *testing.T) {
+	r := testRuntime(t)
+	req := Request{Method: "GET", Path: "/v0/resource/plugins/client-usage/dashboard"}
+	resp := r.Handle(req)
+	body := string(resp.Body)
+	if strings.Contains(body, "identity_secret") || strings.Contains(body, "sk-actual-private") {
+		t.Fatal("resource leaked data")
+	}
+	if resp.Headers.Get("Cache-Control") != "no-store" {
+		t.Fatal(resp.Headers)
+	}
+	if r.Handle(Request{Method: "POST", Path: req.Path}).StatusCode != 404 {
+		t.Fatal("resource accepts POST")
+	}
+}
+
+func TestManagementWireBodyAndValidation(t *testing.T) {
+	r := testRuntime(t)
+	payload, _ := json.Marshal(Request{Method: "POST", Path: "/v0/management/plugins/client-usage/keys/sync", Body: []byte(`{"keys":[{"key":"sk-actual-private","name":"超超"}]}`)})
+	env := decode(t, r.Call("management.handle", payload))
+	if env["ok"] != true {
+		t.Fatal(env)
+	}
+	resp := env["result"].(map[string]any)
+	if resp["StatusCode"] != float64(200) {
+		t.Fatal(resp)
+	}
+	raw, err := base64.StdEncoding.DecodeString(resp["Body"].(string))
+	if err != nil || !strings.Contains(string(raw), "true") {
+		t.Fatal(string(raw), err)
+	}
+	bad := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/report", Query: url.Values{"start": {"x"}}})
+	if bad.StatusCode != 400 {
+		t.Fatal(bad)
+	}
+	if r.Handle(Request{Method: "GET", Path: "/another-plugin/report"}).StatusCode != 404 {
+		t.Fatal("wrong route accepted")
+	}
+}
+
+func TestCSVEscapesFormulaAndLifecycleErrors(t *testing.T) {
+	if csvSafe(" =HYPERLINK(\"bad\")")[0] != '\'' {
+		t.Fatal("formula injection")
+	}
+	r := testRuntime(t)
+	env := decode(t, r.Call("usage.handle", []byte(`{"RequestID":"bad"}`)))
+	if env["ok"] != false {
+		t.Fatal(env)
+	}
+	env = decode(t, r.Call("plugin.register", []byte(`{"schema_version":1}`)))
+	if env["ok"] != false {
+		t.Fatal("old schema accepted")
+	}
+}
+
+func TestCSVIncludesFailureAndTimingDetails(t *testing.T) {
+	r := testRuntime(t)
+	for _, raw := range []string{
+		`{"RequestID":"stream","APIKey":"sk-csv-example-client","Provider":"codex","RequestedAt":"2026-12-06T02:00:00Z","Stream":true,"Latency":1000000000,"TTFT":300000000,"Failed":true,"Failure":{"StatusCode":503}}`,
+		`{"RequestID":"missing","APIKey":"sk-csv-example-client","Provider":"codex","RequestedAt":"2026-12-06T01:00:00Z","Stream":false}`,
+	} {
+		response := decode(t, r.Call("usage.handle", []byte(raw)))
+		if response["ok"] != true {
+			t.Fatal(response)
+		}
+	}
+	resp := r.Handle(Request{
+		Method: "GET", Path: "/v0/management/plugins/client-usage/export",
+		Query: url.Values{"start": {"2026-12-06"}, "end": {"2026-12-06"}},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode, string(resp.Body))
+	}
+	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(resp.Body), "\ufeff"))).ReadAll()
+	if err != nil || len(records) != 3 {
+		t.Fatal(records, err)
+	}
+	header, measured, missing := records[0], records[1], records[2]
+	if len(header) != 19 || header[14] != "执行 ID" || header[15] != "HTTP 状态码" || header[16] != "首字延迟 ms" || header[17] != "用量缺失" || header[18] != "流式" {
+		t.Fatal(header)
+	}
+	if measured[13] != "1000.000000" || measured[15] != "503" || measured[16] != "300.000000" || measured[17] != "true" || measured[18] != "true" {
+		t.Fatal(measured)
+	}
+	if missing[13] != "" || missing[15] != "" || missing[16] != "" || missing[18] != "false" {
+		t.Fatal(missing)
+	}
+}
