@@ -111,8 +111,8 @@ JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静�
 
 - CPA 源码基线：`925a45feffcf925e6dc92bbea1c25421d8a07074`（v8 main）。原生 ABI 1，使用 schema 6；更早发行版未逐版本验证。
 - CPAMC 基线：`d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`。
-- 实际加载平台包括 macOS arm64、Linux arm64，以及通过 QEMU 仿真运行的 Linux amd64。
-- Linux 两个平台已使用官方 `eceasy/cli-proxy-api` v8.1.16 容器验证插件加载、Codex/Gemini 非流式与 SSE 模拟调用、失败归属和 CSV。镜像索引摘要为 `sha256:10db1f4b32dcdbfa1b341a5b3b80260abee71be1b42b3cf10eb846984e08ba7c`。amd64 的本机性能仍需对应机器测量。
+- macOS arm64、Linux amd64 和 Linux arm64 已在 GitHub Actions 对应平台上原生构建和测试。另完成 Linux amd64 的 QEMU 容器兼容验证。
+- Linux 两个平台已使用官方 `eceasy/cli-proxy-api` v8.1.16 容器验证插件加载、Codex/Gemini 非流式与 SSE 模拟调用、失败归属和 CSV。镜像索引摘要为 `sha256:10db1f4b32dcdbfa1b341a5b3b80260abee71be1b42b3cf10eb846984e08ba7c`。不同机器上的性能需要按实际工作负载测量。
 - 已用本地模拟上游跑通实际 CPA 的 Codex/Gemini 执行器、流式与非流式请求、客户端 Key 归属、失败/缺失用量和 CSV。
 - 浏览器验证了面板内自动登录复用（未勾选记住密码）、Key/供应商筛选、Token 单位切换和官方下拉菜单。
 - 未连接你的真实 CPA 实例，没有改动你的生产配置，也没有调用真实付费模型。

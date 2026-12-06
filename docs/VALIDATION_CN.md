@@ -74,3 +74,11 @@ Windows、各个历史发行版、真实 OAuth 账号剩余额度，以及你的
 - Debian 12 的 Dockerfile.linux 已完整构建，通过容器内前端测试、Go race 测试、vet 和 ABI 加载测试；产物再次通过官方 CPA 容器调用测试。
 - 三个平台安装包均通过 CPA 插件安装器的结构、SHA-256 与版本化动态库落盘验证，下载响应使用本地发布元数据模拟。
 - 最终 API 与 CSV 逐条核对了平均耗时、HTTP 503 分类和缺失用量标记，默认历史清理为关闭。
+
+## GitHub 正式发布验证
+
+v0.1.5 已通过三个 GitHub 原生 runner 的构建和测试，自动发布流程成功。运行记录 https://github.com/XuPaoYe/cpa-client-usage/actions/runs/47616278732 。
+
+发布后使用 CPA SDK 从公开 GitHub 源读取 registry 和实际 Release，对 macOS arm64、Linux amd64、Linux arm64 的安装包逐一下载、校验 SHA-256 并安装成功。已安装的 macOS 发布动态库再次通过 ABI 测试。
+
+官方目录申请 https://github.com/router-for-me/CLIProxyAPI-Plugins-Store/pull/441 。合并前可使用本仓库 registry.json 作为自定义插件源。
