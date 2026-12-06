@@ -21,7 +21,8 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.8"
+const Version = "0.1.9"
+const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
 
@@ -144,7 +145,7 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 			{"Name": "timezone", "Type": "string", "Default": "Asia/Shanghai", "Description": "报表默认时区（IANA）"},
 			{"Name": "retention_days", "Type": "integer", "Default": 0, "Description": "明细保留天数，0 保留全部；启用后会定期删除过期明细"},
 		}
-		return map[string]any{"schema_version": 6, "metadata": map[string]any{"Name": "CPA Client Usage", "Version": Version, "Author": "XuPaoYe", "GitHubRepository": RepositoryURL, "ConfigFields": fields}, "capabilities": map[string]bool{"usage_plugin": true, "management_api": true}}, nil
+		return map[string]any{"schema_version": 6, "metadata": map[string]any{"Name": "CPA Client Usage", "Version": Version, "Author": "XuPaoYe", "GitHubRepository": RepositoryURL, "Logo": LogoURL, "ConfigFields": fields}, "capabilities": map[string]bool{"usage_plugin": true, "management_api": true}}, nil
 	case "plugin.quiesce":
 		return map[string]any{}, nil
 	case "plugin.shutdown":

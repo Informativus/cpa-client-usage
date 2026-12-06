@@ -120,6 +120,15 @@ small {
   gap: 20px;
   margin-bottom: 18px;
 }
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.page-title img {
+  flex-shrink: 0;
+}
 .chart-caption {
   color: var(--text-tertiary);
   font-size: 12px;

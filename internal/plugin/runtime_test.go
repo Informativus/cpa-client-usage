@@ -37,7 +37,7 @@ func TestNativeRPCRegistrationAndRouteContract(t *testing.T) {
 	}
 	p := result["result"].(map[string]any)
 	metadata := p["metadata"].(map[string]any)
-	for _, field := range []string{"Name", "Version", "Author", "GitHubRepository"} {
+	for _, field := range []string{"Name", "Version", "Author", "GitHubRepository", "Logo"} {
 		if metadata[field] == nil || metadata[field] == "" {
 			t.Fatalf("host requires metadata %s", field)
 		}

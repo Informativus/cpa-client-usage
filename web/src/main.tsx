@@ -18,6 +18,7 @@ import {
   type Health,
   type Report,
 } from "./api";
+import logoUrl from "../../assets/logo.svg";
 import "./theme.css";
 import "./style.css";
 import { Select } from "./components/ui/Select";
@@ -483,7 +484,10 @@ function App() {
   return (
     <main className="page">
       <header className="page-header">
-        <h1>用量统计</h1>
+        <div className="page-title">
+          <img src={logoUrl} width="34" height="34" alt="" />
+          <h1>用量统计</h1>
+        </div>
         <div className="token-unit">
           <span id="token-unit-label">Token 单位</span>
           <Select

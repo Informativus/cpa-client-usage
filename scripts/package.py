@@ -6,10 +6,10 @@ import sys
 import zipfile
 
 library=Path(sys.argv[1]);goos,arch=sys.argv[2:4]
-version='0.1.8';out=Path('dist')/f'client-usage_{version}_{goos}_{arch}.zip'
+version='0.1.9';out=Path('dist')/f'client-usage_{version}_{goos}_{arch}.zip'
 with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
     z.write(library,library.name)
-    for path in ['README_CN.md','LICENSE','THIRD_PARTY_NOTICES.md','examples/config.yaml']:
+    for path in ['README_CN.md','LICENSE','THIRD_PARTY_NOTICES.md','examples/config.yaml','assets/logo.svg','assets/logo.png']:
         z.write(path,path)
 digest=hashlib.sha256(out.read_bytes()).hexdigest()
 out.with_suffix(out.suffix+'.sha256').write_text(digest+'  '+out.name+'\n')

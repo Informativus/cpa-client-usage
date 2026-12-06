@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="88" height="88" alt="CPA Client Usage logo">
+
 # CPA Client Usage
 
 Per-client API key usage analytics for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).
@@ -69,7 +71,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.8_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.9_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.
