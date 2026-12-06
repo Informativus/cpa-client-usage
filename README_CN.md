@@ -2,15 +2,15 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.10`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.11`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
 ## 已实现
 
-- 用量概览、Token／调用／失败趋势、供应商占比，以及按总 Token 排序的客户端 Key、供应商、模型和上游账号列表。单日趋势按小时展示，排行点开可查看指标和调用明细。
+- 用量概览、Token／调用／失败趋势、提供商占比，以及按总 Token 排序的客户端 Key、提供商、模型和上游账号列表。单日趋势按小时展示，排行点开可查看指标和调用明细。
 - 输入、输出、推理、缓存读取、缓存创建、宿主报告总 Token、上游调用次数、失败、平均耗时、流式首字延迟和最近调用时间。
-- 可展开的质量诊断显示总耗时 P95、流式首字延迟 P95 及样本数，支持从 429、5xx 等失败分组进入调用明细。展开客户端 Key 可查看按 Token 排序的前 5 个供应商／模型组合。
+- 可展开的质量诊断显示总耗时 P95、流式首字延迟 P95 及样本数，支持从 429、5xx 等失败分组进入调用明细。展开客户端 Key 可查看按 Token 排序的前 5 个提供商／模型组合。
 - 今天、近 7/30 天、自定义日期；可配置 IANA 时区，空白日期补零，夏令时重复小时保持区分。
 - Token 显示单位统一切换：自动、M（百万）、亿、完整整数。例如 `12.35 M`、`1.26 亿`；总量卡保留精确数值，CSV 始终导出原始整数。
 - 客户端 Key 配置及备注同步、插件内备注编辑、未使用 Key 展示、移除配置后历史保留。
@@ -116,7 +116,7 @@ JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静�
 - macOS arm64、Linux amd64 和 Linux arm64 已在 GitHub Actions 对应平台上原生构建和测试。另完成 Linux amd64 的 QEMU 容器兼容验证。
 - Linux 两个平台已使用官方 `eceasy/cli-proxy-api` v8.1.16 容器验证插件加载、Codex/Gemini 非流式与 SSE 模拟调用、失败归属和 CSV。镜像索引摘要为 `sha256:10db1f4b32dcdbfa1b341a5b3b80260abee71be1b42b3cf10eb846984e08ba7c`。不同机器上的性能需要按实际工作负载测量。
 - 已用本地模拟上游跑通实际 CPA 的 Codex/Gemini 执行器、流式与非流式请求、客户端 Key 归属、失败/缺失用量和 CSV。
-- 浏览器验证了面板内自动登录复用（未勾选记住密码）、Key/供应商筛选、Token 单位切换和官方下拉菜单。
+- 浏览器验证了面板内自动登录复用（未勾选记住密码）、Key/提供商筛选、Token 单位切换和官方下拉菜单。
 - 未连接你的真实 CPA 实例，没有改动你的生产配置，也没有调用真实付费模型。
 
 源码仓库为 [XuPaoYe/cpa-client-usage](https://github.com/XuPaoYe/cpa-client-usage)，安装包通过 GitHub Releases 发布。官方插件库收录申请需由维护者审核并合并。
@@ -138,11 +138,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.10_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.11_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.10_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.11_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。

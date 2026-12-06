@@ -360,7 +360,7 @@ func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, La
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.10", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.11", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "upstream executions", "quota_available": false,

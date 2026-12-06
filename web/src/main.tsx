@@ -18,7 +18,6 @@ import {
   type Health,
   type Report,
 } from "./api";
-import logoUrl from "../../assets/logo.svg";
 import "./theme.css";
 import "./style.css";
 import { Select } from "./components/ui/Select";
@@ -34,14 +33,14 @@ import {
 
 const names: Record<Dimension, string> = {
   clients: "客户端 Key",
-  providers: "供应商",
+  providers: "提供商",
   models: "模型",
   accounts: "上游账号",
 };
 type UsageView = Dimension | "events";
 const usageTabs: { id: UsageView; label: string; short: string }[] = [
   { id: "clients", label: names.clients, short: "Key" },
-  { id: "providers", label: names.providers, short: "供应商" },
+  { id: "providers", label: names.providers, short: "提供商" },
   { id: "models", label: names.models, short: "模型" },
   { id: "accounts", label: names.accounts, short: "账号" },
   { id: "events", label: "调用明细", short: "明细" },
@@ -257,14 +256,28 @@ function App() {
         const sync = () => {
           const value = root.getAttribute("data-theme") || "light";
           document.documentElement.dataset.theme = value;
+          // The iframe is narrower than the host, so use the host viewport for shell spacing.
+          const width = window.parent.innerWidth;
+          document.documentElement.style.setProperty(
+            "--shell-page-top",
+            width <= 768 ? "96px" : "70px",
+          );
+          document.documentElement.style.setProperty(
+            "--shell-page-gutter",
+            `${width <= 768 ? 16 : Math.min(48, Math.max(20, width * 0.03))}px`,
+          );
         };
         sync();
+        window.parent.addEventListener("resize", sync);
         const observer = new MutationObserver(sync);
         observer.observe(root, {
           attributes: true,
           attributeFilter: ["data-theme"],
         });
-        return () => observer.disconnect();
+        return () => {
+          observer.disconnect();
+          window.parent.removeEventListener("resize", sync);
+        };
       }
     } catch {}
     const preference = matchMedia("(prefers-color-scheme: dark)");
@@ -484,10 +497,7 @@ function App() {
   return (
     <main className="page">
       <header className="page-header">
-        <div className="page-title">
-          <img src={logoUrl} width="34" height="34" alt="" />
-          <h1>用量统计</h1>
-        </div>
+        <h1>用量统计</h1>
       </header>
       <section className="filters-panel" aria-label="统计筛选">
         <div className="date-row">
@@ -566,9 +576,9 @@ function App() {
             </label>
           ))}
           <label>
-            <span>结果</span>
+            <span>调用结果</span>
             <Select
-              ariaLabel="结果"
+              ariaLabel="调用结果"
               value={filters.failure_bucket || filters.status}
               onChange={(value) => {
                 const isFailureBucket = Object.hasOwn(failureLabels, value);
@@ -623,12 +633,13 @@ function App() {
       {health && health.ingest_errors_since_start > 0 && (
         <div className="error-banner" role="alert">
           本次运行有 {health.ingest_errors_since_start}{" "}
-          条记录未成功提交，当前统计可能不完整。请检查数据目录、磁盘空间与宿主日志。
+          条记录未成功提交，当前统计可能不完整。请检查数据目录、磁盘空间与 CPA
+          日志。
         </div>
       )}
       {health && (health.retention_errors_since_start ?? 0) > 0 && (
         <div className="error-banner" role="alert">
-          历史清理未能完成，请检查数据目录、磁盘空间与宿主日志。
+          历史清理未能完成，请检查数据目录、磁盘空间与 CPA 日志。
         </div>
       )}
       <div className="data-area">
@@ -656,7 +667,7 @@ function App() {
               unit !== "full" &&
               tokens(totals.total) !== number(totals.total)
                 ? number(totals.total) + " Token"
-                : "宿主报告总量",
+                : "CPA 上报总量",
             ],
             [
               "上游调用",
@@ -681,10 +692,7 @@ function App() {
               "已上报耗时的调用",
             ],
           ].map(([label, value, sub], i) => (
-            <article
-              className={i === 0 ? "kpi kpi-primary" : "kpi"}
-              key={label}
-            >
+            <article className="kpi" key={label}>
               <div className="kpi-label">{label}</div>
               <div className="kpi-value">{value}</div>
               <div className="kpi-sub">
@@ -718,7 +726,7 @@ function App() {
         />
         <section className="panel details">
           <div className="details-top">
-            <h2>用量排行与明细</h2>
+            <h2>用量明细</h2>
             <div className="details-controls">
               <UsageTabs
                 view={view}
@@ -733,8 +741,8 @@ function App() {
                 {view === "clients" && (
                   <button
                     type="button"
-                    aria-label="同步 Key / 备注"
-                    title="同步 Key / 备注"
+                    aria-label="同步 Key 和备注"
+                    title="同步 Key 和备注"
                     disabled={busy}
                     onClick={() =>
                       action(
@@ -800,7 +808,9 @@ function App() {
                   </span>
                   <input
                     aria-label="搜索当前列表"
-                    placeholder="搜索名称或脱敏 Key…"
+                    placeholder={
+                      view === "clients" ? "搜索名称或 Key…" : "搜索名称…"
+                    }
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -814,7 +824,7 @@ function App() {
                     <div className="rank-head">
                       <span>#</span>
                       <span>{names[view]}</span>
-                      <span>总 Token / 占比</span>
+                      <span>总 Token</span>
                       <span>调用 / 失败</span>
                       <span />
                     </div>
@@ -980,7 +990,7 @@ function App() {
                           <tr>
                             <th>时间</th>
                             <th>客户端 Key</th>
-                            <th>供应商 / 模型</th>
+                            <th>提供商 / 模型</th>
                             <th>账号</th>
                             <th>总 Token</th>
                             <th>输入 / 输出</th>
@@ -1110,9 +1120,9 @@ function App() {
       <section className="reading-note" aria-labelledby="reading-note-title">
         <strong id="reading-note-title">统计口径</strong>
         <p>
-          调用次数按上游执行计数，包含重试。总 Token
-          使用宿主报告值；缓存和推理可能已包含在输入或输出中，请勿将各列再次相加。这里只记录经过本
-          CPA 的用量。
+          调用包含上游重试。总 Token 以 CPA
+          上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。仅统计当前
+          CPA 的调用。
         </p>
         {totals && totals.missing_usage > 0 && (
           <p className="missing-usage-note">
@@ -1162,7 +1172,7 @@ function App() {
             onChange={(e) => setNewName(e.target.value)}
             maxLength={80}
             autoFocus
-            placeholder="例如：超超 / OpenCode / 工作电脑"
+            placeholder="例如：OpenCode、工作电脑"
           />
           <p className="fineprint">
             保存在插件数据库中，改名不会影响历史用量。

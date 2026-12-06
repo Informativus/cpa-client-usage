@@ -213,7 +213,7 @@ export function ProviderShare({
   return (
     <section className="panel provider-panel" aria-labelledby={heading}>
       <div className="panel-heading">
-        <h2 id={heading}>供应商占比</h2>
+        <h2 id={heading}>提供商占比</h2>
         <span className="chart-caption">按总 Token</span>
       </div>
       <div
@@ -252,7 +252,7 @@ export function ProviderShare({
           ))}
         </div>
       ) : (
-        <p className="share-empty">暂无供应商用量</p>
+        <p className="share-empty">暂无提供商用量</p>
       )}
     </section>
   );
