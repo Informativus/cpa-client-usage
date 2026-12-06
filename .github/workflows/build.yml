@@ -38,7 +38,7 @@ jobs:
       - if: matrix.goos == 'linux'
         run: docker build --output type=local,dest=dist -f Dockerfile.linux .
       - if: matrix.goos == 'linux'
-        run: python3 scripts/container-smoke.py dist/client-usage_0.1.6_linux_${{ matrix.arch }}.zip --platform linux/${{ matrix.arch }}
+        run: python3 scripts/container-smoke.py dist/client-usage_0.1.7_linux_${{ matrix.arch }}.zip --platform linux/${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
           name: client-usage-${{ matrix.goos }}-${{ matrix.arch }}

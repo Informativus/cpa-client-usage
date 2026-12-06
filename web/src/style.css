@@ -172,15 +172,9 @@ small {
   color: var(--text-tertiary);
   font-size: 12px;
 }
-.zone {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  font-family: ui-monospace, monospace;
-}
 .filter-meta {
   display: flex;
   align-items: center;
-  flex: 0 0 94px;
   min-height: 34px;
 }
 .filter-meta .clear {
@@ -790,13 +784,17 @@ td small {
   font-size: 11px;
 }
 .reading-note {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 6px;
+  align-items: start;
   font-size: 11px;
+  line-height: 1.7;
   color: var(--text-tertiary);
-  margin: 18px 2px 0;
-  flex-wrap: wrap;
+  margin-top: 18px;
+  padding: 14px 2px 0;
+  border-top: 1px solid var(--border-color);
 }
 .reading-note strong {
   font-weight: 600;
@@ -804,22 +802,12 @@ td small {
   color: var(--text-secondary);
 }
 .reading-note p {
-  flex: 1;
-  min-width: 250px;
+  grid-column: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.reading-note .bad {
-  flex-basis: 100%;
-  margin-left: 56px;
-}
-.footer {
-  font-size: 10px;
-  color: var(--text-tertiary);
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--border-color);
-  padding: 17px 0 0;
-  margin-top: 22px;
+.reading-note .missing-usage-note {
+  color: var(--warning-color);
 }
 .notice,
 .error-banner {
@@ -1067,14 +1055,12 @@ td small {
   .table-toolbar input {
     width: 160px;
   }
-  .footer {
-    flex-direction: column;
-  }
   .reading-note {
-    gap: 7px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
   }
-  .reading-note .bad {
-    margin-left: 0;
+  .reading-note p {
+    grid-column: 1;
   }
   .login-card {
     padding: 28px;

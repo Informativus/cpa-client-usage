@@ -1,9 +1,8 @@
-CPA Client Usage v0.1.6
+CPA Client Usage v0.1.7
 
-- Replace browser-native date inputs with a calendar styled using the official CPAMC theme tokens and dropdown conventions.
-- Follow light, dark, and pure-white themes; keep popovers inside the viewport and open upwards when needed.
-- Support month navigation, keyboard navigation, and inclusive start/end limits without browser timezone shifts.
-- Preserve existing analytics, compact filters, and stable tab layout.
+- Simplify the bottom of the dashboard: remove the update timestamp and timezone labels, including the duplicate timezone beside date filters.
+- Align accounting notes and the missing-usage warning in a compact responsive layout.
+- Keep retention notices visible when enabled; date aggregation continues to use the configured timezone.
 
 Packages: Linux amd64, Linux arm64, and macOS arm64. Verify archive hashes using checksums.txt. Existing SQLite data and configuration remain compatible.
 

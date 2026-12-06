@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.6"
+const Version = "0.1.7"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
 

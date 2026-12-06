@@ -208,8 +208,7 @@ function App() {
     [search, setSearch] = useState(""),
     [refresh, setRefresh] = useState(0),
     [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState(""),
-    [updated, setUpdated] = useState("");
+    [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<Group | null>(null),
     [newName, setNewName] = useState(""),
     [expanded, setExpanded] = useState<string | null>(null);
@@ -304,7 +303,6 @@ function App() {
           setReport(value);
           setReportQuery(filterQuery);
           setHealth(value.health);
-          setUpdated(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
         }
       })
       .catch((e) => {
@@ -547,8 +545,8 @@ function App() {
               />
             </div>
           </div>
-          <div className="filter-meta">
-            {narrowed ? (
+          {narrowed && (
+            <div className="filter-meta">
               <button
                 className="clear"
                 onClick={() =>
@@ -565,10 +563,8 @@ function App() {
               >
                 清除筛选
               </button>
-            ) : (
-              <span className="zone">{filters.timezone}</span>
-            )}
-          </div>
+            </div>
+          )}
         </div>
         <div className="dimension-filters">
           {(
@@ -1122,31 +1118,25 @@ function App() {
           </div>
         </section>
       </div>
-      <section className="reading-note">
-        <strong>统计口径</strong>
+      <section className="reading-note" aria-labelledby="reading-note-title">
+        <strong id="reading-note-title">统计口径</strong>
         <p>
           调用次数按上游执行计数，包含重试。总 Token
           使用宿主报告值；缓存和推理可能已包含在输入或输出中，请勿将各列再次相加。这里只记录经过本
           CPA 的用量。
         </p>
         {totals && totals.missing_usage > 0 && (
-          <p className="bad">
-            当前有 {number(totals.missing_usage)} 条调用未返回可用 Token
-            计数，无法据此判断其实际消耗。
+          <p className="missing-usage-note">
+            有 {number(totals.missing_usage)} 条调用未返回可用 Token
+            计数，实际消耗未知。
+          </p>
+        )}
+        {(health?.retention_days ?? 0) > 0 && (
+          <p>
+            仅保留最近 {health?.retention_days} 天明细，过期用量不计入统计。
           </p>
         )}
       </section>
-      <footer className="footer">
-        <span>
-          统计时区 · {filters.timezone}
-          {(health?.retention_days ?? 0) > 0
-            ? ` · 保留最近 ${health?.retention_days} 天明细`
-            : ""}
-        </span>
-        <span>
-          {loading ? "正在更新…" : updated ? "更新于 " + updated : "等待数据"}
-        </span>
-      </footer>
       <dialog
         ref={dialog}
         className="name-dialog"
