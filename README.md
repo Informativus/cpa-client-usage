@@ -6,7 +6,7 @@ Per-client API key usage analytics for [CLIProxyAPI](https://github.com/router-f
 
 [中文安装与使用说明](README_CN.md)
 
-The native plugin records upstream execution events in SQLite and serves a dashboard inside the management center. Filter by client key, provider, model, account, date, and outcome. The dashboard includes token and call trends, provider share, client rankings, P95 latency and streaming time to first token, HTTP failure groups, and CSV export.
+The native plugin records official usage records in SQLite and serves a dashboard inside the management center. Filter by client key, provider, model, account, date, and outcome. The dashboard includes token and record trends, provider share, client rankings, P95 latency and streaming time to first token, HTTP failure groups, and CSV export.
 
 The date calendar follows the CPAMC theme and dropdown styling, with keyboard navigation, inclusive range limits, and viewport-aware positioning.
 
@@ -50,9 +50,11 @@ The original management panel requires entering the management key in the plugin
 
 ## Accounting and storage
 
-- Calls count deduplicated **upstream executions**, including retries and account switches.
+- Counts represent deduplicated **usage records**, including retries, account switches, and additional-model billing records. They are not exact client or upstream request counts. Rates and latency summaries use the same record unit.
 - Total tokens use CPA's reported total. Cache and reasoning counters can overlap with input or output counters.
-- Missing usage remains visible in call and failure counts.
+- Missing usage remains visible in record and failure counts. Partial records without a reported total are explicitly flagged, without guessing a sum.
+- Explicit zero cache reads remain zero. Ambiguous historical or legacy cache counters are marked for review; raw counters remain available through JSON and CSV.
+- Back up before upgrading. Version 0.1.13 migrates the database to schema 2 while preserving history and identities; downgrades require a pre-upgrade backup.
 - Average latency and P95 exclude missing or zero measurements. Streaming TTFT uses reported positive measurements from streaming executions.
 - The database stores HMAC key identifiers and masked key suffixes. Raw keys, request bodies, response bodies, and response headers are not persisted.
 - WAL read snapshots allow report queries alongside ingestion. Event delivery still depends on the CPA host's in-memory queue.
@@ -71,7 +73,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.12_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.13_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

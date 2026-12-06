@@ -43,7 +43,7 @@ const usageTabs: { id: UsageView; label: string; short: string }[] = [
   { id: "providers", label: names.providers, short: "提供商" },
   { id: "models", label: names.models, short: "模型" },
   { id: "accounts", label: names.accounts, short: "账号" },
-  { id: "events", label: "调用明细", short: "明细" },
+  { id: "events", label: "用量明细", short: "明细" },
 ];
 
 function UsageTabs({
@@ -576,9 +576,9 @@ function App() {
             </label>
           ))}
           <label>
-            <span>调用结果</span>
+            <span>记录结果</span>
             <Select
-              ariaLabel="调用结果"
+              ariaLabel="记录结果"
               value={filters.failure_bucket || filters.status}
               onChange={(value) => {
                 const isFailureBucket = Object.hasOwn(failureLabels, value);
@@ -600,9 +600,9 @@ function App() {
             />
           </label>
           <label>
-            <span>调用类型</span>
+            <span>记录类型</span>
             <Select
-              ariaLabel="调用类型"
+              ariaLabel="记录类型"
               value={filters.kind}
               onChange={(value) => update("kind", value)}
               options={[
@@ -670,26 +670,26 @@ function App() {
                 : "CPA 上报总量",
             ],
             [
-              "上游调用",
+              "用量记录",
               totals ? number(totals.calls) : "—",
-              "含重试与账号切换",
+              "含重试与附加模型用量",
             ],
             [
-              "成功率",
+              "记录成功率",
               totals?.calls
                 ? (
                     ((totals.calls - totals.failures) / totals.calls) *
                     100
                   ).toFixed(1) + "%"
                 : "—",
-              totals?.calls ? number(totals.failures) + " 次失败" : "暂无调用",
+              totals?.calls ? number(totals.failures) + " 条失败" : "暂无记录",
             ],
             [
               "平均耗时",
               totals?.avg_latency_ms != null
                 ? formatLatency(totals.avg_latency_ms)
                 : "—",
-              "已上报耗时的调用",
+              "已上报耗时的记录",
             ],
           ].map(([label, value, sub], i) => (
             <article className="kpi" key={label}>
@@ -782,7 +782,7 @@ function App() {
                   onClick={() =>
                     action(
                       () => downloadCSV(key, filters),
-                      "CSV 已导出，包含当前筛选条件下的调用明细",
+                      "CSV 已导出，包含当前筛选条件下的用量明细",
                       false,
                     )
                   }
@@ -825,7 +825,7 @@ function App() {
                       <span>#</span>
                       <span>{names[view]}</span>
                       <span>总 Token</span>
-                      <span>调用 / 失败</span>
+                      <span>记录 / 失败</span>
                       <span />
                     </div>
                     {groups.map(({ group: g, rank }) => {
@@ -866,10 +866,10 @@ function App() {
                               </span>
                             </span>
                             <span className="rank-calls">
-                              {number(g.calls)} 次
+                              {number(g.calls)} 条
                               {g.failures > 0 && (
                                 <small className="bad">
-                                  {number(g.failures)} 次失败
+                                  {number(g.failures)} 条失败
                                 </small>
                               )}
                             </span>
@@ -887,7 +887,7 @@ function App() {
                                 ["输入", tokens(g.input)],
                                 ["输出", tokens(g.output)],
                                 ["推理", tokens(g.reasoning)],
-                                ["缓存读取", tokens(g.cache_read)],
+                                ["缓存读取", g.uncertain_cache_read > 0 ? "待核对" : tokens(g.cache_read)],
                                 ["缓存创建", tokens(g.cache_write)],
                                 [
                                   "平均耗时",
@@ -902,7 +902,7 @@ function App() {
                                     : formatLatency(g.avg_ttft_ms),
                                 ],
                                 [
-                                  "最近调用",
+                                  "最近记录",
                                   g.last_used
                                     ? formatLocalTime(
                                         g.last_used,
@@ -956,7 +956,7 @@ function App() {
                                 </>
                               )}
                               <button onClick={() => drill(g)}>
-                                查看调用明细 <Icon name="arrow" size={14} />
+                                查看用量明细 <Icon name="arrow" size={14} />
                               </button>
                             </div>
                           </div>
@@ -970,7 +970,7 @@ function App() {
                     text={
                       view === "clients"
                         ? "可先同步客户端 Key 与备注，再通过 CPA 发起模型调用。"
-                        : "调整筛选条件或等待新的调用记录。"
+                        : "调整筛选条件或等待新的用量记录。"
                     }
                   />
                 )}
@@ -983,7 +983,7 @@ function App() {
                       className="table-scroll"
                       ref={eventScroll}
                       tabIndex={0}
-                      aria-label="调用明细表"
+                      aria-label="用量明细表"
                     >
                       <table>
                         <thead>
@@ -1022,10 +1022,12 @@ function App() {
                               <td>{e.account}</td>
                               <td
                                 className="strong"
-                                title={number(e.Total) + " Token"}
+                                title={e.missing_usage || e.incomplete_usage ? "未上报有效总量" : number(e.Total) + " Token"}
                               >
                                 {e.missing_usage ? (
                                   <span className="muted">未报告</span>
+                                ) : e.incomplete_usage ? (
+                                  <span className="muted">总量缺失</span>
                                 ) : (
                                   tokens(e.Total)
                                 )}
@@ -1066,7 +1068,7 @@ function App() {
                   <div className="events-placeholder">
                     {events && (
                       <Empty
-                        title="当前筛选下暂无调用"
+                        title="当前筛选下暂无记录"
                         text="试试其他日期或筛选条件。"
                       />
                     )}
@@ -1077,7 +1079,7 @@ function App() {
                     {eventsError ? (
                       eventsError
                     ) : eventsLoading || (!events && validDates) ? (
-                      "正在读取调用明细…"
+                      "正在读取用量明细…"
                     ) : events ? (
                       <>
                         共 {number(events.total)} 条 · 第 {displayedPage + 1} /{" "}
@@ -1120,14 +1122,26 @@ function App() {
       <section className="reading-note" aria-labelledby="reading-note-title">
         <strong id="reading-note-title">统计口径</strong>
         <p>
-          调用包含上游重试。总 Token 以 CPA
-          上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。仅统计当前
-          CPA 的调用。
+          按用量记录统计，包含重试、账号切换与附加模型用量，不等同于客户端请求数。
+          总 Token 以 CPA 上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。
+          仅统计本插件启用后在当前 CPA 成功入库的用量，不代表账号全部消耗或剩余额度。
         </p>
         {totals && totals.missing_usage > 0 && (
           <p className="missing-usage-note">
-            有 {number(totals.missing_usage)} 条调用未返回可用 Token
+            有 {number(totals.missing_usage)} 条记录未返回可用 Token
             计数，实际消耗未知。
+          </p>
+        )}
+        {totals && totals.incomplete_usage > 0 && (
+          <p className="missing-usage-note">
+            有 {number(totals.incomplete_usage)} 条记录仅上报分项、未上报有效总量，
+            当前 Token 总量可能不完整，不自动估算。
+          </p>
+        )}
+        {totals && totals.uncertain_cache_read > 0 && (
+          <p className="missing-usage-note">
+            有 {number(totals.uncertain_cache_read)} 条历史或兼容记录的缓存读取待核对，
+            无法从已存分项确认读取与创建的归属。原记录保留，总 Token 不受影响。
           </p>
         )}
         {(health?.retention_days ?? 0) > 0 && (

@@ -26,11 +26,12 @@ type Record struct {
 }
 
 type Detail struct {
-	InputTokens         int64
-	OutputTokens        int64
-	ReasoningTokens     int64
-	CachedTokens        int64
-	CacheReadTokens     int64
+	InputTokens     int64
+	OutputTokens    int64
+	ReasoningTokens int64
+	CachedTokens    int64
+	// Nil denotes an absent legacy field; an explicit zero must be preserved.
+	CacheReadTokens     *int64
 	CacheCreationTokens int64
 	TotalTokens         int64
 }
@@ -121,17 +122,19 @@ func ParseFilter(q url.Values, now time.Time, timezone string) (Filter, error) {
 }
 
 type Totals struct {
-	Calls        int64    `json:"calls"`
-	Failures     int64    `json:"failures"`
-	Input        int64    `json:"input"`
-	Output       int64    `json:"output"`
-	Reasoning    int64    `json:"reasoning"`
-	CacheRead    int64    `json:"cache_read"`
-	CacheWrite   int64    `json:"cache_write"`
-	Total        int64    `json:"total"`
-	MissingUsage int64    `json:"missing_usage"`
-	AvgLatency   *float64 `json:"avg_latency_ms"`
-	AvgTTFT      *float64 `json:"avg_ttft_ms"`
+	Calls              int64    `json:"calls"`
+	Failures           int64    `json:"failures"`
+	Input              int64    `json:"input"`
+	Output             int64    `json:"output"`
+	Reasoning          int64    `json:"reasoning"`
+	CacheRead          int64    `json:"cache_read"`
+	CacheWrite         int64    `json:"cache_write"`
+	Total              int64    `json:"total"`
+	MissingUsage       int64    `json:"missing_usage"`
+	IncompleteUsage    int64    `json:"incomplete_usage"`
+	UncertainCacheRead int64    `json:"uncertain_cache_read"`
+	AvgLatency         *float64 `json:"avg_latency_ms"`
+	AvgTTFT            *float64 `json:"avg_ttft_ms"`
 }
 
 type Group struct {
@@ -163,6 +166,8 @@ type Event struct {
 	TTFT                                                   float64 `json:"ttft_ms"`
 	Input, Output, Reasoning, CacheRead, CacheWrite, Total int64
 	MissingUsage                                           bool `json:"missing_usage"`
+	IncompleteUsage                                        bool `json:"incomplete_usage"`
+	UncertainCacheRead                                     bool `json:"uncertain_cache_read"`
 }
 
 func clean(s string, max int) string {

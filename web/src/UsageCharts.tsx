@@ -61,7 +61,7 @@ export function UsageTrend({
           {(
             [
               ["Total", "Token"],
-              ["Calls", "调用"],
+              ["Calls", "记录"],
               ["Failed", "失败"],
             ] as const
           ).map(([id, label]) => (
@@ -85,7 +85,7 @@ export function UsageTrend({
           <div className="trend-readout">
             <strong title={number(selected[metric])}>
               {format(selected[metric])}{" "}
-              <small>{metric === "Total" ? "Token" : "次"}</small>
+              <small>{metric === "Total" ? "Token" : "条"}</small>
             </strong>
             <span>
               {active === null && peakValue > 0 ? "峰值 · " : ""}
@@ -122,7 +122,7 @@ export function UsageTrend({
                     }
                     key={bucket.at}
                     tabIndex={i === index ? 0 : -1}
-                    aria-label={`${fullDate(bucket)}，${number(bucket.Total)} Token，${number(bucket.Calls)} 次调用，${number(bucket.Failed)} 次失败`}
+                    aria-label={`${fullDate(bucket)}，${number(bucket.Total)} Token，${number(bucket.Calls)} 条记录，${number(bucket.Failed)} 条失败`}
                     onMouseEnter={() => setActive(i)}
                     onFocus={() => setActive(i)}
                     onBlur={() => setActive(null)}

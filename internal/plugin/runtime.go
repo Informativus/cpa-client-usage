@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.12"
+const Version = "0.1.13"
 const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
@@ -171,7 +171,7 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		for _, p := range []string{"keys/sync", "keys/rename", "accounts/sync"} {
 			routes = append(routes, map[string]string{"Method": "POST", "Path": base + "/" + p})
 		}
-		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与调用历史"}}}, nil
+		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
 	case "usage.handle":
 		var record usage.Record
 		if err := json.Unmarshal(raw, &record); err != nil {
@@ -322,7 +322,7 @@ func (r *Runtime) Handle(req Request) Response {
 		if e != nil {
 			return errorResponse(500, "could not query totals")
 		}
-		data := map[string]any{"totals": totals, "timezone": f.Timezone, "start": f.Start.Format(time.RFC3339), "end_exclusive": f.End.Format(time.RFC3339), "counting": "upstream executions", "health": r.store.Health()}
+		data := map[string]any{"totals": totals, "timezone": f.Timezone, "start": f.Start.Format(time.RFC3339), "end_exclusive": f.End.Format(time.RFC3339), "counting": "usage records", "health": r.store.Health()}
 		dimensions := []string{"clients", "providers", "models", "accounts"}
 		groups := make(map[string][]usage.Group, len(dimensions))
 		for _, dim := range dimensions {
@@ -378,7 +378,7 @@ func (r *Runtime) Handle(req Request) Response {
 		var buf bytes.Buffer
 		buf.Write([]byte{0xef, 0xbb, 0xbf})
 		w := csv.NewWriter(&buf)
-		_ = w.Write([]string{"时间 UTC", "客户端备注", "脱敏 Key", "供应商", "模型", "账号", "结果", "输入 Token", "输出 Token", "推理 Token", "缓存读取 Token", "缓存创建 Token", "总 Token（宿主口径）", "耗时 ms", "执行 ID", "HTTP 状态码", "首字延迟 ms", "用量缺失", "流式"})
+		_ = w.Write([]string{"时间 UTC", "客户端备注", "脱敏 Key", "供应商", "模型", "账号", "结果", "输入 Token", "输出 Token", "推理 Token", "缓存读取 Token", "缓存创建 Token", "总 Token（宿主口径）", "耗时 ms", "执行 ID", "HTTP 状态码", "首字延迟 ms", "用量缺失", "流式", "用量不完整", "缓存读取待核对"})
 		for _, e := range events {
 			status, ttft := "", ""
 			if e.Status >= 100 && e.Status <= 599 {
@@ -393,6 +393,7 @@ func (r *Runtime) Handle(req Request) Response {
 				fmt.Sprint(e.Reasoning), fmt.Sprint(e.CacheRead), fmt.Sprint(e.CacheWrite), fmt.Sprint(e.Total),
 				csvDuration(e.Latency), csvSafe(e.ID), status, ttft,
 				strconv.FormatBool(e.MissingUsage), strconv.FormatBool(e.Stream),
+				strconv.FormatBool(e.IncompleteUsage), strconv.FormatBool(e.UncertainCacheRead),
 			}
 			_ = w.Write(row)
 		}

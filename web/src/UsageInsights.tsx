@@ -136,12 +136,12 @@ function QualityDetail({
           ))}
         </dl>
         <p className="muted quality-note">
-          P95 表示约 95% 的样本在该时间内完成，或收到首字。
+          按已上报耗时的用量记录统计；P95 表示约 95% 的样本在该时间内完成，或收到首字。
         </p>
       </div>
       <div>
         <h3>
-          失败分布 <span>{number(totalFailures)} 次</span>
+          失败分布 <span>{number(totalFailures)} 条</span>
         </h3>
         {totalFailures ? (
           <div className="failure-distribution">
@@ -233,7 +233,7 @@ export function ClientModels({
                 key={JSON.stringify([model.provider, model.model])}
                 type="button"
                 onClick={() => onSelect(model)}
-                title={`查看 ${model.model} 调用明细`}
+                title={`查看 ${model.model} 用量明细`}
               >
                 <span className="client-model-name">
                   <strong>{model.model}</strong>
@@ -250,13 +250,13 @@ export function ClientModels({
                   <strong title={number(model.total) + " Token"}>
                     {formatTokens(model.total, unit)}
                   </strong>
-                  <small>{number(model.calls)} 次</small>
+                  <small>{number(model.calls)} 条</small>
                 </span>
               </button>
             ))}
           </div>
         ) : (
-          <p className="section-message">当前筛选下没有模型调用。</p>
+          <p className="section-message">当前筛选下没有用量记录。</p>
         )
       ) : (
         <SectionMessage error={result?.error} retry={retry} />

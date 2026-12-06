@@ -105,7 +105,7 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 1 {
+	if version > 2 {
 		return errors.New("database created by a newer plugin version")
 	}
 	tx, err := s.db.Begin()
@@ -120,10 +120,17 @@ CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,trace_id TEXT NOT NULL,at 
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
 CREATE INDEX IF NOT EXISTS events_client_at ON events(client_id,at);
 CREATE INDEX IF NOT EXISTS events_provider_at ON events(provider,at);
-CREATE INDEX IF NOT EXISTS events_account_at ON events(account_id,at);
-PRAGMA user_version=1;`)
+CREATE INDEX IF NOT EXISTS events_account_at ON events(account_id,at);`)
 	if err != nil {
 		return err
+	}
+	if version < 2 {
+		// Historical rows lack the original field-presence information. Preserve
+		// their values and expose potentially ambiguous cache reads in reports.
+		if _, err = tx.Exec(`ALTER TABLE events ADD COLUMN cache_read_reported INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version=2;`); err != nil {
+			return err
+		}
 	}
 	var secret []byte
 	err = tx.QueryRow("SELECT value FROM metadata WHERE key='identity_secret'").Scan(&secret)
@@ -188,7 +195,12 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	if r.RequestedAt.IsZero() {
 		return false, errors.New("missing RequestedAt")
 	}
-	for _, v := range []int64{r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, r.Detail.CachedTokens, r.Detail.CacheReadTokens, r.Detail.CacheCreationTokens, r.Detail.TotalTokens} {
+	cacheRead := r.Detail.CachedTokens
+	cacheReadReported := r.Detail.CacheReadTokens != nil
+	if cacheReadReported {
+		cacheRead = *r.Detail.CacheReadTokens
+	}
+	for _, v := range []int64{r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, r.Detail.CachedTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens} {
 		if v < 0 || v > 1_000_000_000_000 {
 			return false, errors.New("invalid token count")
 		}
@@ -217,10 +229,6 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 		model = "unknown"
 	}
 	generate := r.Generate == nil || *r.Generate
-	cacheRead := r.Detail.CacheReadTokens
-	if cacheRead == 0 {
-		cacheRead = r.Detail.CachedTokens
-	}
 	// TotalTokens is authoritative. Never add cache/reasoning subcategories to it.
 	missing := r.Detail.TotalTokens == 0 && r.Detail.InputTokens == 0 && r.Detail.OutputTokens == 0 && r.Detail.ReasoningTokens == 0 && cacheRead == 0 && r.Detail.CacheCreationTokens == 0
 	latency, ttft := float64(r.Latency)/float64(time.Millisecond), float64(r.TTFT)/float64(time.Millisecond)
@@ -245,7 +253,7 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	if e != nil {
 		return false, e
 	}
-	result, e := tx.Exec(`INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, r.RequestID, clean(r.TraceID, 100), r.RequestedAt.UnixMilli(), client, provider, clean(r.ExecutorType, 120), model, clean(r.Alias, 300), clean(r.ResponseModel, 300), account, clean(r.AuthType, 80), generate, r.Stream, r.Failed, r.Failure.StatusCode, latency, ttft, r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens, missing)
+	result, e := tx.Exec(`INSERT INTO events(id,trace_id,at,client_id,provider,executor,model,alias,response_model,account_id,auth_type,generate,stream,failed,status,latency_ms,ttft_ms,input,output,reasoning,cache_read,cache_write,total,missing_usage,cache_read_reported) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, r.RequestID, clean(r.TraceID, 100), r.RequestedAt.UnixMilli(), client, provider, clean(r.ExecutorType, 120), model, clean(r.Alias, 300), clean(r.ResponseModel, 300), account, clean(r.AuthType, 80), generate, r.Stream, r.Failed, r.Failure.StatusCode, latency, ttft, r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens, missing, cacheReadReported)
 	if e != nil {
 		return false, e
 	}
@@ -360,10 +368,10 @@ func (s *Store) SyncAccounts(entries []struct{ ID, AuthIndex, Provider, Type, La
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.12", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.13", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "storage": "SQLite WAL / synchronous FULL",
-		"counting": "upstream executions", "quota_available": false,
+		"counting": "usage records", "quota_available": false,
 		"retention_days": s.retention.days.Load(), "pruned_since_start": s.retention.pruned.Load(),
 		"retention_errors_since_start": s.retention.errors.Load(),
 	}
@@ -402,10 +410,12 @@ func where(f Filter) (string, []any) {
 	return " WHERE " + strings.Join(parts, " AND "), args
 }
 
-const aggregate = `COUNT(*),COALESCE(SUM(e.failed),0),COALESCE(SUM(e.input),0),COALESCE(SUM(e.output),0),COALESCE(SUM(e.reasoning),0),COALESCE(SUM(e.cache_read),0),COALESCE(SUM(e.cache_write),0),COALESCE(SUM(e.total),0),COALESCE(SUM(e.missing_usage),0),AVG(CASE WHEN e.latency_ms>0 THEN e.latency_ms END),AVG(CASE WHEN e.stream=1 AND e.ttft_ms>0 THEN e.ttft_ms END)`
+const incompleteUsageSQL = `(e.total=0 AND (e.input>0 OR e.output>0 OR e.reasoning>0 OR e.cache_read>0 OR e.cache_write>0))`
+const uncertainCacheReadSQL = `(e.cache_read_reported=0 AND e.cache_read>0 AND e.cache_write>0)`
+const aggregate = `COUNT(*),COALESCE(SUM(e.failed),0),COALESCE(SUM(e.input),0),COALESCE(SUM(e.output),0),COALESCE(SUM(e.reasoning),0),COALESCE(SUM(e.cache_read),0),COALESCE(SUM(e.cache_write),0),COALESCE(SUM(e.total),0),COALESCE(SUM(e.missing_usage),0),COALESCE(SUM(` + incompleteUsageSQL + `),0),COALESCE(SUM(` + uncertainCacheReadSQL + `),0),AVG(CASE WHEN e.latency_ms>0 THEN e.latency_ms END),AVG(CASE WHEN e.stream=1 AND e.ttft_ms>0 THEN e.ttft_ms END)`
 
 func totalsTargets(t *Totals) []any {
-	return []any{&t.Calls, &t.Failures, &t.Input, &t.Output, &t.Reasoning, &t.CacheRead, &t.CacheWrite, &t.Total, &t.MissingUsage, &t.AvgLatency, &t.AvgTTFT}
+	return []any{&t.Calls, &t.Failures, &t.Input, &t.Output, &t.Reasoning, &t.CacheRead, &t.CacheWrite, &t.Total, &t.MissingUsage, &t.IncompleteUsage, &t.UncertainCacheRead, &t.AvgLatency, &t.AvgTTFT}
 }
 func (s *ReadView) Summary(f Filter) (Totals, error) {
 	w, a := where(f)
@@ -578,7 +588,7 @@ func (s *ReadView) Events(f Filter) ([]Event, int64, error) {
 		return nil, 0, err
 	}
 	args := append(append([]any{}, a...), f.Limit, f.Offset)
-	rows, err := s.db.Query(`SELECT e.id,e.at,e.client_id,c.name,c.masked,e.provider,e.model,e.alias,e.response_model,a.name,e.failed,e.status,e.generate,e.stream,e.latency_ms,e.ttft_ms,e.input,e.output,e.reasoning,e.cache_read,e.cache_write,e.total,e.missing_usage FROM events e JOIN clients c ON c.id=e.client_id JOIN accounts a ON a.id=e.account_id`+w+" ORDER BY e.at DESC,e.id DESC LIMIT ? OFFSET ?", args...)
+	rows, err := s.db.Query(`SELECT e.id,e.at,e.client_id,c.name,c.masked,e.provider,e.model,e.alias,e.response_model,a.name,e.failed,e.status,e.generate,e.stream,e.latency_ms,e.ttft_ms,e.input,e.output,e.reasoning,e.cache_read,e.cache_write,e.total,e.missing_usage,`+incompleteUsageSQL+`,`+uncertainCacheReadSQL+` FROM events e JOIN clients c ON c.id=e.client_id JOIN accounts a ON a.id=e.account_id`+w+" ORDER BY e.at DESC,e.id DESC LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -587,7 +597,7 @@ func (s *ReadView) Events(f Filter) ([]Event, int64, error) {
 	for rows.Next() {
 		var e Event
 		var at int64
-		if err = rows.Scan(&e.ID, &at, &e.ClientID, &e.Client, &e.Masked, &e.Provider, &e.Model, &e.Alias, &e.ResponseModel, &e.Account, &e.Failed, &e.Status, &e.Generate, &e.Stream, &e.Latency, &e.TTFT, &e.Input, &e.Output, &e.Reasoning, &e.CacheRead, &e.CacheWrite, &e.Total, &e.MissingUsage); err != nil {
+		if err = rows.Scan(&e.ID, &at, &e.ClientID, &e.Client, &e.Masked, &e.Provider, &e.Model, &e.Alias, &e.ResponseModel, &e.Account, &e.Failed, &e.Status, &e.Generate, &e.Stream, &e.Latency, &e.TTFT, &e.Input, &e.Output, &e.Reasoning, &e.CacheRead, &e.CacheWrite, &e.Total, &e.MissingUsage, &e.IncompleteUsage, &e.UncertainCacheRead); err != nil {
 			return nil, 0, err
 		}
 		e.Time = time.UnixMilli(at).UTC().Format(time.RFC3339Nano)

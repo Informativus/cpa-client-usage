@@ -11,6 +11,8 @@ export type Totals = {
   cache_write: number;
   total: number;
   missing_usage: number;
+  incomplete_usage: number;
+  uncertain_cache_read: number;
   avg_latency_ms: number | null;
   avg_ttft_ms: number | null;
 };
@@ -78,6 +80,8 @@ export type UsageEvent = {
   CacheWrite: number;
   Total: number;
   missing_usage: boolean;
+  incomplete_usage: boolean;
+  uncertain_cache_read: boolean;
 };
 export type EventPage = {
   items: UsageEvent[];

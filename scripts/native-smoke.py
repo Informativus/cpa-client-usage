@@ -70,4 +70,17 @@ with tempfile.TemporaryDirectory(prefix='cpa-native-test-') as temp:
     plugin.shutdown()
     assert b'sk-client-one-123456' not in Path(db).read_bytes()
 
-print('PASS: native ABI, two client keys, Codex/Gemini split, retry/replay dedup, shell privacy and restart persistence')
+    quality_db = str(Path(temp) / 'quality.sqlite')
+    quality_config = base64.b64encode(f'database_path: {quality_db}\ntimezone: Asia/Shanghai\n'.encode()).decode()
+    rpc('plugin.register', {'schema_version':11, 'config_yaml':quality_config})
+    common = {'APIKey':'synthetic-accounting-client','IsNativeKey':True,'Provider':'claude','Model':'model-claude','RequestedAt':'2026-12-06T01:00:00Z'}
+    rpc('usage.handle', {**common, 'RequestID':'cache-create-only','Detail':{'InputTokens':100,'OutputTokens':50,'CachedTokens':40,'CacheReadTokens':0,'CacheCreationTokens':40,'TotalTokens':190}})
+    rpc('usage.handle', {**common, 'RequestID':'partial-total','Detail':{'InputTokens':100,'OutputTokens':50}})
+    report = json.loads(get('/v0/management/plugins/client-usage/report', query))
+    assert report['counting'] == 'usage records'
+    assert report['totals']['cache_read'] == 0 and report['totals']['cache_write'] == 40
+    assert report['totals']['total'] == 190 and report['totals']['calls'] == 2
+    assert report['totals']['incomplete_usage'] == 1 and report['totals']['missing_usage'] == 0
+    plugin.shutdown()
+
+print('PASS: native ABI, two client keys, Codex/Gemini split, replay dedup, privacy, restart persistence, explicit-zero cache read and incomplete totals')

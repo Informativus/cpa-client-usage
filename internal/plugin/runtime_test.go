@@ -137,7 +137,7 @@ func TestCSVIncludesFailureAndTimingDetails(t *testing.T) {
 		t.Fatal(records, err)
 	}
 	header, measured, missing := records[0], records[1], records[2]
-	if len(header) != 19 || header[14] != "执行 ID" || header[15] != "HTTP 状态码" || header[16] != "首字延迟 ms" || header[17] != "用量缺失" || header[18] != "流式" {
+	if len(header) != 21 || header[14] != "执行 ID" || header[15] != "HTTP 状态码" || header[16] != "首字延迟 ms" || header[17] != "用量缺失" || header[18] != "流式" || header[19] != "用量不完整" || header[20] != "缓存读取待核对" {
 		t.Fatal(header)
 	}
 	if measured[13] != "1000.000000" || measured[15] != "503" || measured[16] != "300.000000" || measured[17] != "true" || measured[18] != "true" {
@@ -145,5 +145,37 @@ func TestCSVIncludesFailureAndTimingDetails(t *testing.T) {
 	}
 	if missing[13] != "" || missing[15] != "" || missing[16] != "" || missing[18] != "false" {
 		t.Fatal(missing)
+	}
+}
+
+func TestAccountingQualityInReportEventsAndCSV(t *testing.T) {
+	r := testRuntime(t)
+	for _, raw := range []string{
+		`{"RequestID":"partial","APIKey":"synthetic-quality-client","Provider":"codex","RequestedAt":"2026-12-06T02:00:00Z","Detail":{"InputTokens":100,"OutputTokens":50}}`,
+		`{"RequestID":"legacy-cache","APIKey":"synthetic-quality-client","Provider":"claude","RequestedAt":"2026-12-06T01:00:00Z","Detail":{"InputTokens":100,"OutputTokens":50,"CachedTokens":40,"CacheCreationTokens":40,"TotalTokens":190}}`,
+	} {
+		if reply := decode(t, r.Call("usage.handle", []byte(raw))); reply["ok"] != true {
+			t.Fatal(reply)
+		}
+	}
+	query := url.Values{"start": {"2026-12-06"}, "end": {"2026-12-06"}}
+	report := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/report", Query: query})
+	if report.StatusCode != 200 {
+		t.Fatal(report.StatusCode, string(report.Body))
+	}
+	value := decode(t, report.Body)
+	totals := value["totals"].(map[string]any)
+	if value["counting"] != "usage records" || totals["incomplete_usage"] != float64(1) || totals["uncertain_cache_read"] != float64(1) || totals["total"] != float64(190) {
+		t.Fatal(value)
+	}
+	response := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/events", Query: query})
+	events := decode(t, response.Body)["items"].([]any)
+	if len(events) != 2 || events[0].(map[string]any)["incomplete_usage"] != true || events[1].(map[string]any)["uncertain_cache_read"] != true {
+		t.Fatal(events)
+	}
+	export := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/export", Query: query})
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(export.Body), "\ufeff"))).ReadAll()
+	if err != nil || len(rows) != 3 || rows[1][19] != "true" || rows[1][20] != "false" || rows[2][19] != "false" || rows[2][20] != "true" {
+		t.Fatal(rows, err)
 	}
 }

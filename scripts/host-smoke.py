@@ -69,6 +69,10 @@ management:
   disable-auto-update-panel: true
 oauth:
   auth-dir: {json.dumps(str(root/'auths'))}
+observability:
+  usage:
+    usage-statistics-enabled: true
+    redis-usage-queue-retention-seconds: 3600
 access:
   api-keys: {json.dumps(keys)}
 api-keys:
@@ -157,6 +161,32 @@ plugins:
         models=json.loads(body)
         assert status==200 and {row['provider']:row['total'] for row in models}=={'codex':300,'gemini':340},models
         assert http('/v0/management/plugins/client-usage/export')[0]==200
+        # Consume only the isolated fixture server's official queue and compare it
+        # with the separately persisted plugin ledger, execution by execution.
+        status, queue_body = http('/v8/management/observability/usage/queue?count=100')
+        assert status == 200
+        queued = json.loads(queue_body)
+        status, events_body = http('/v0/management/plugins/client-usage/events?limit=100')
+        assert status == 200
+        events_reply = json.loads(events_body)
+        records = events_reply['items']
+        assert len(queued) == len(records) == 6, (len(queued), len(records))
+        events = {event['id']: event for event in records}
+        for raw in queued:
+            event = events[raw['execution_id']]
+            for official_field, plugin_field in [('input_tokens','Input'), ('output_tokens','Output'), ('reasoning_tokens','Reasoning'), ('cache_read_tokens','CacheRead'), ('cache_creation_tokens','CacheWrite'), ('total_tokens','Total')]:
+                assert raw['tokens'][official_field] == event[plugin_field], (official_field, raw['tokens'][official_field], event[plugin_field])
+        assert sum(row['tokens']['total_tokens'] for row in queued) == report['totals']['total'] == 790
+        assert sum(group['total'] for group in report['clients']) == 790
+        assert sum(group['total'] for group in report['providers']) == 790
+        assert sum(group['total'] for group in report['models']) == 790
+        assert sum(group['total'] for group in report['accounts']) == 790
+        _, empty_queue = http('/v8/management/observability/usage/queue?count=100')
+        assert json.loads(empty_queue) == []
+        _, persisted = http('/v0/management/plugins/client-usage/report')
+        assert json.loads(persisted)['totals']['total'] == 790
+        print('PASS: official queue vs plugin ledger: all 6 executions and 6 token fields match; Key/provider/model/account sums equal 790; official queue is consumed while plugin history persists',flush=True)
+        assert report['totals']['incomplete_usage']==0 and report['totals']['uncertain_cache_read']==0
         print('PASS: actual CPA registration/authentication; two client keys; Codex/Gemini non-stream and SSE; failure/missing usage; CSV; exact total 790 Token',flush=True)
         if args.keep:
             info={'url':base,'dashboard':base+'/v0/resource/plugins/client-usage/dashboard','management_key':key,'keys':keys,'port':port,'pid':proc.pid}
