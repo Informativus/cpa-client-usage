@@ -160,18 +160,6 @@ small {
   color: var(--text-primary);
   font-weight: 600;
 }
-.date-inputs {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.date-field {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
 .filter-meta {
   display: flex;
   align-items: center;
@@ -1013,10 +1001,6 @@ td small {
   }
   .date-row {
     gap: 12px;
-  }
-  .date-inputs {
-    flex-wrap: wrap;
-    gap: 6px;
   }
   .filters-panel {
     padding: 13px;

@@ -38,3 +38,23 @@ export function calendarDays(month: string): string[] {
 export function isDateAvailable(value: string, min?: string, max?: string) {
   return (!min || value >= min) && (!max || value <= max);
 }
+
+export interface DateRange {
+  start: string;
+  end: string;
+}
+
+export function orderedRange(first: string, second: string): DateRange {
+  return first <= second
+    ? { start: first, end: second }
+    : { start: second, end: first };
+}
+
+export function rangeDays(start: string, end: string): number {
+  return (
+    Math.round(
+      (calendarDate(end).getTime() - calendarDate(start).getTime()) /
+        86_400_000,
+    ) + 1
+  );
+}

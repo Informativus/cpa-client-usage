@@ -1,6 +1,6 @@
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.7`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.8`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -14,7 +14,7 @@
 - 客户端 Key 配置及备注同步、插件内备注编辑、未使用 Key 展示、移除配置后历史保留。
 - CSV 导出包含 HTTP 状态码、首字延迟、用量缺失与流式标记，最多 10,000 条；超出时明确报错，需要缩小筛选范围，不静默截断。
 - 本地持久化、执行 ID 去重、事务写入；不保存原始 Key、请求/响应正文或完整响应头。
-- 使用 CPAMC 官方 Select 源码、样式、下拉定位与主题变量，支持键盘选择、Esc 关闭和深浅主题。自定义日期日历沿用同一套主题样式，支持月份切换、方向键、Page Up/Down、范围禁选及窄屏定位。
+- 使用 CPAMC 官方 Select 源码、样式、下拉定位与主题变量，支持键盘选择、Esc 关闭和深浅主题。日期范围使用同一个面板选择开始和结束，支持区间高亮、宽屏双月、窄屏单月、方向键及 Page Up/Down。点确定后一次应用范围，取消不改变统计；最多选择 366 天。
 - 可选 CPAMC 通信适配：不勾选“记住密码”也能复用当前登录；管理密钥不通过消息传给 iframe。主题和刷新使用面板顶部操作。
 
 ## 安装插件
@@ -136,11 +136,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.7_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.8_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.7_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.8_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。

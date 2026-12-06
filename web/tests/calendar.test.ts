@@ -6,8 +6,31 @@ import {
   calendarDays,
   clampDate,
   isDateAvailable,
+  orderedRange,
+  rangeDays,
 } from "../src/components/ui/calendar.ts";
 import { resolveDropdownStyle } from "../src/components/ui/selectPosition.ts";
+
+test("range endpoints normalize reverse selection and permit a single day", () => {
+  assert.deepEqual(orderedRange("2026-12-06", "2026-11-30"), {
+    start: "2026-11-30",
+    end: "2026-12-06",
+  });
+  assert.deepEqual(orderedRange("2026-12-06", "2026-12-06"), {
+    start: "2026-12-06",
+    end: "2026-12-06",
+  });
+  assert.equal(rangeDays("2026-12-06", "2026-12-06"), 1);
+  assert.equal(rangeDays("2026-11-30", "2026-12-06"), 7);
+});
+
+test("inclusive range length handles leap years, year boundaries and the host limit", () => {
+  assert.equal(rangeDays("2024-02-28", "2024-03-01"), 3);
+  assert.equal(rangeDays("2026-12-31", "2027-01-01"), 2);
+  const start = "2024-01-01";
+  assert.equal(rangeDays(start, addDays(start, 365)), 366);
+  assert.equal(rangeDays(start, addDays(start, 366)), 367);
+});
 
 test("month navigation preserves day where possible and clamps leap days", () => {
   assert.equal(addMonths("2024-01-31", 1), "2024-02-29");
