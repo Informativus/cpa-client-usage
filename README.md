@@ -12,14 +12,17 @@ The date calendar follows the CPAMC theme and dropdown styling, with keyboard na
 
 ## Install
 
-Download the archive matching the **CPA server's** platform from [Releases](https://github.com/XuPaoYe/cpa-client-usage/releases). Verified platforms are Linux amd64, Linux arm64, and macOS arm64. Linux libraries target Debian 12 / glibc 2.36.
+Download the archive matching the **CPA server's** platform from [Releases](https://github.com/XuPaoYe/cpa-client-usage/releases). Release packages are available for Linux, macOS, and Windows on both amd64 and arm64. Linux libraries target Debian 12 / glibc 2.36.
 
 Extract the library into the corresponding plugin directory, for example:
 
 ```text
 plugins/linux/amd64/client-usage.so
 plugins/linux/arm64/client-usage.so
+plugins/darwin/amd64/client-usage.dylib
 plugins/darwin/arm64/client-usage.dylib
+plugins/windows/amd64/client-usage.dll
+plugins/windows/arm64/client-usage.dll
 ```
 
 Merge this block into the existing CPA configuration:
@@ -73,7 +76,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.14_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.15_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

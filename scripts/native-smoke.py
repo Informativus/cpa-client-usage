@@ -39,8 +39,8 @@ def rpc(method, value):
     return reply['result']
 
 with tempfile.TemporaryDirectory(prefix='cpa-native-test-') as temp:
-    db = str(Path(temp) / 'usage.sqlite')
-    config = base64.b64encode(f'database_path: {db}\ntimezone: Asia/Shanghai\n'.encode()).decode()
+    db = str(Path(temp) / 'usage #1.sqlite')
+    config = base64.b64encode(f'database_path: {json.dumps(db, ensure_ascii=False)}\ntimezone: Asia/Shanghai\n'.encode()).decode()
     reg = rpc('plugin.register', {'schema_version': 11, 'config_yaml': config})
     assert reg['capabilities']['usage_plugin']
     rpc('management.register', {'BasePath': '/v0/management', 'ResourceBasePath': '/v0/resource/plugins/client-usage'})
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix='cpa-native-test-') as temp:
     assert b'sk-client-one-123456' not in Path(db).read_bytes()
 
     quality_db = str(Path(temp) / 'quality.sqlite')
-    quality_config = base64.b64encode(f'database_path: {quality_db}\ntimezone: Asia/Shanghai\n'.encode()).decode()
+    quality_config = base64.b64encode(f'database_path: {json.dumps(quality_db, ensure_ascii=False)}\ntimezone: Asia/Shanghai\n'.encode()).decode()
     rpc('plugin.register', {'schema_version':11, 'config_yaml':quality_config})
     common = {'APIKey':'synthetic-accounting-client','IsNativeKey':True,'Provider':'claude','Model':'model-claude','RequestedAt':'2026-12-06T01:00:00Z'}
     rpc('usage.handle', {**common, 'RequestID':'cache-create-only','Detail':{'InputTokens':100,'OutputTokens':50,'CachedTokens':40,'CacheReadTokens':0,'CacheCreationTokens':40,'TotalTokens':190}})

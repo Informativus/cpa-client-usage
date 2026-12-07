@@ -1,9 +1,7 @@
-CPA Client Usage v0.1.14
+CPA Client Usage v0.1.15
 
-- Decode the official auth_index field and synchronize account labels for records attributed by either credential ID or stable runtime index, without merging records or changing totals.
-- Keep hourly trend buckets aligned with timezone transitions for precise timestamp ranges, including half-hour daylight saving changes.
-- Add regression tests for provider-isolated account labels, unattributed accounts, and partial-hour DST queries.
+- Add macOS Intel (amd64) and Windows (amd64 and arm64) packages. Linux and macOS arm64 packages remain available.
+- Fix SQLite file URLs for Windows drive-letter paths, including database filenames with spaces or #.
+- Load and exercise the native library on all six build platforms before publishing. Linux builds retain the Debian 12 / glibc 2.36 baseline.
 
-Packages: Linux amd64, Linux arm64, and macOS arm64. Verify archive hashes using checksums.txt.
-
-See README_CN.md for installation and compatibility details.
+Download the archive matching your CPA server and verify it against checksums.txt. Each archive contains the matching plugin library at its root (client-usage.dylib, client-usage.so, or client-usage.dll).

@@ -2,7 +2,7 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.14`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.15`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -29,7 +29,7 @@
 plugins/darwin/arm64/client-usage.dylib
 ```
 
-Linux 对应 `plugins/linux/amd64/client-usage.so` 或 `plugins/linux/arm64/client-usage.so`。本版提供 macOS arm64、Linux amd64 和 Linux arm64 安装包。Linux 包以 Debian 12 / glibc 2.36 为构建基线。
+本版提供 macOS、Linux 和 Windows 的 amd64、arm64 安装包。手动安装时，按宿主架构选择 `plugins/<系统>/<架构>/`：macOS 使用 `darwin` 和 `client-usage.dylib`，Linux 使用 `linux` 和 `client-usage.so`，Windows 使用 `windows` 和 `client-usage.dll`。Linux 包以 Debian 12 / glibc 2.36 为构建基线。
 
 合并下面配置到现有 `config.yaml`，不要覆盖原来的账号、Key 和其他配置：
 
@@ -114,7 +114,7 @@ JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静�
 
 - CPA 源码基线：`925a45feffcf925e6dc92bbea1c25421d8a07074`（v8 main）。原生 ABI 1，使用 schema 6；更早发行版未逐版本验证。
 - CPAMC 基线：`d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`。
-- macOS arm64、Linux amd64 和 Linux arm64 已在 GitHub Actions 对应平台上原生构建和测试。另完成 Linux amd64 的 QEMU 容器兼容验证。
+- 发布流程在 macOS、Linux、Windows 的 amd64 和 arm64 上构建并运行动态库加载、统计、去重和持久化测试。
 - Linux 两个平台已使用官方 `eceasy/cli-proxy-api` v8.1.16 容器验证插件加载、Codex/Gemini 非流式与 SSE 模拟调用、失败归属和 CSV。镜像索引摘要为 `sha256:10db1f4b32dcdbfa1b341a5b3b80260abee71be1b42b3cf10eb846984e08ba7c`。不同机器上的性能需要按实际工作负载测量。
 - 已用本地模拟上游跑通实际 CPA 的 Codex/Gemini 执行器、流式与非流式请求、客户端 Key 归属、失败/缺失用量和 CSV。
 - 浏览器验证了面板内自动登录复用（未勾选记住密码）、Key/提供商筛选、Token 单位切换和官方下拉菜单。
@@ -139,11 +139,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.14_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.15_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.14_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.15_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。

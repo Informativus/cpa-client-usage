@@ -43,6 +43,14 @@ type ReadView struct {
 	db queryRunner
 }
 
+func sqliteFileURL(path string) *url.URL {
+	// A drive-letter path needs a leading slash so SQLite sees an empty URI authority.
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return &url.URL{Scheme: "file", Path: path}
+}
+
 func Open(path string) (*Store, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -60,7 +68,7 @@ func Open(path string) (*Store, error) {
 	if err = os.Chmod(abs, 0600); err != nil {
 		return nil, err
 	}
-	u := &url.URL{Scheme: "file", Path: abs}
+	u := sqliteFileURL(filepath.ToSlash(abs))
 	q := u.Query()
 	q.Set("_busy_timeout", "5000")
 	q.Set("_journal_mode", "WAL")
@@ -374,7 +382,7 @@ func (s *Store) SyncAccounts(entries []AccountInput) error {
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.14", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.15", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,
