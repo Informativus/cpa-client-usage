@@ -2,7 +2,7 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.16`（预发布，需配套面板）。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.15`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -17,7 +17,7 @@
 - CSV 导出包含 HTTP 状态码、首字延迟、用量缺失与流式标记，最多 10,000 条；超出时明确报错，需要缩小筛选范围，不静默截断。
 - 本地持久化、执行 ID 去重、事务写入；不保存原始 Key、请求/响应正文或完整响应头。
 - 使用 CPAMC 官方 Select 源码、样式、下拉定位与主题变量，支持键盘选择、Esc 关闭和深浅主题。日期范围使用同一个面板选择开始和结束，支持区间高亮、宽屏双月、窄屏单月、方向键及 Page Up/Down。点确定后一次应用范围，取消不改变统计；最多选择 366 天。
-- CPAMC 登录会话适配：不勾选“记住密码”也能复用当前登录；管理密钥不通过消息传给 iframe。主题和刷新使用面板顶部操作。
+- 可选 CPAMC 通信适配：不勾选“记住密码”也能复用当前登录；管理密钥不通过消息传给 iframe。主题和刷新使用面板顶部操作。
 
 ## 安装插件
 
@@ -55,17 +55,17 @@ plugins:
 
 ## 与官方管理面板配合
 
-### v0.1.16 升级要求：插件与面板配套更新
+### 保留原版 CPAMC
 
-插件不再提供独立密码框。用户只需登录 CPA，即可在插件菜单里打开统计；不必勾选“记住密码”。退出 CPA 或切换连接后，原会话停止服务。
+直接安装原生插件即可打开页面。需要在插件页输入一次 CPA 管理密钥，密钥只保存在本页内存中。
 
-目前官方原版 CPAMC 没有插件会话通信能力，因此需要先更新本版本随附的 `management-client-usage.html`，再更新原生插件。只在插件商店更新插件不能启用会话复用；这不是另建账户或另设密码。
+同源情况下自动跟随父页面主题。“同步 Key / 备注”会读取 v8 客户端 Key 配置，并尝试导入当前浏览器中对应连接的 CPAMC 备注。读取不到备注时保留插件已有名称，也可以在统计表中手动改名。
 
-本版本暂以预发布提供，配套面板尚未合并到官方 CPAMC，插件商店的稳定版仍为 v0.1.15。原版面板配合 v0.1.16 时无法打开统计页，但采集和历史数据仍正常保留。
+跨域面板无法直接读取父页面存储，不能保证备注自动导入；用下面的适配版可解决登录与备注通信。
 
 ### 使用随附的 CPAMC 适配文件
 
-随附 `management-client-usage.html` 是基于官方 CPAMC 指定提交构建的完整面板，仅增加这个插件的鉴权文档加载和通信桥。备份原 `management.html` 后，将它重命名为 `management.html`，放到 CPA 实际提供管理面板的静态目录。目录因你的部署方式、`MANAGEMENT_STATIC_PATH` 设置而异，不要直接覆盖一个未经确认的路径。
+随附 `management-client-usage.html` 是基于官方 CPAMC 指定提交构建的完整面板，仅增加这个插件的通信桥。备份原 `management.html` 后，将它重命名为 `management.html`，放到 CPA 实际提供管理面板的静态目录。目录因你的部署方式、`MANAGEMENT_STATIC_PATH` 设置而异，不要直接覆盖一个未经确认的路径。
 
 如使用定制面板，合并：
 
@@ -110,7 +110,7 @@ bun run verify
 
 修改 `database_path` 会切换数据库，不会自动迁移旧历史。升级前备份；自 v0.1.13 起自动迁移到数据库 schema 2，保留历史、身份与备注，旧版插件无法直接读取升级后的数据库；如需回退请使用升级前备份。运行时用 SQLite backup API/兼容工具，或者停止 CPA 后复制数据库及尚未合并的 WAL 文件，不能只复制一个仍在写入的主文件就认为备份完整。
 
-完整页面与 JSON/CSV 统计接口均通过 CPA 管理鉴权。旧的公开页面资源直接返回 401，不能通过页面地址绕过登录。配套面板在当前会话下代发限定路径的请求，不把管理密钥传进 iframe，不向 URL、插件配置或数据库写入管理密钥，也不要求浏览器保存密码。CPA 本身使用管理 Bearer 密钥，退出面板会停止该面板的请求，不会全局吊销其他已持有管理密钥的客户端。
+JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静态壳和接口路径。插件自身不新增公开数据接口，也不读取官方面板保存的管理密钥。
 
 ## 兼容性与本次验证
 
@@ -141,11 +141,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.16_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.15_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.16_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.15_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。

@@ -37,20 +37,21 @@ export function formatLatency(ms: number) {
   return ms > 0 && ms < 1 ? "<1 ms" : number(ms) + " ms";
 }
 
-function useSection<T>(path: string, refresh: number) {
+function useSection<T>(key: string, path: string, refresh: number) {
   const [result, setResult] = useState<
-    { path: string; data?: T; error?: string } | undefined
+    { key: string; path: string; data?: T; error?: string } | undefined
   >();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    request<T>(path, "GET", undefined, controller.signal).then(
+    request<T>(key, path, "GET", undefined, controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setResult({ path, data });
+        if (!controller.signal.aborted) setResult({ key, path, data });
       },
       (error: unknown) => {
         if (!controller.signal.aborted) {
           setResult({
+            key,
             path,
             error: error instanceof Error ? error.message : "读取失败",
           });
@@ -58,10 +59,10 @@ function useSection<T>(path: string, refresh: number) {
       },
     );
     return () => controller.abort();
-  }, [path, refresh, retry]);
+  }, [key, path, refresh, retry]);
 
   return {
-    result: result?.path === path ? result : undefined,
+    result: result?.key === key && result.path === path ? result : undefined,
     retry: () => {
       setResult(undefined);
       setRetry((value) => value + 1);
@@ -89,15 +90,18 @@ function SectionMessage({
 }
 
 function QualityDetail({
+  managementKey,
   search,
   refresh,
   onFailure,
 }: {
+  managementKey: string;
   search: string;
   refresh: number;
   onFailure: (bucket: FailureBucket) => void;
 }) {
   const { result, retry } = useSection<Quality>(
+    managementKey,
     "report?" + search + "&section=quality",
     refresh,
   );
@@ -132,8 +136,7 @@ function QualityDetail({
           ))}
         </dl>
         <p className="muted quality-note">
-          按已上报耗时的用量记录统计；P95 表示约 95%
-          的样本在该时间内完成，或收到首字。
+          按已上报耗时的用量记录统计；P95 表示约 95% 的样本在该时间内完成，或收到首字。
         </p>
       </div>
       <div>
@@ -170,6 +173,7 @@ function QualityDetail({
 }
 
 export function UsageQuality(props: {
+  managementKey: string;
   search: string;
   refresh: number;
   validDates: boolean;
@@ -196,12 +200,14 @@ export function UsageQuality(props: {
 }
 
 export function ClientModels({
+  managementKey,
   search,
   refresh,
   total,
   unit,
   onSelect,
 }: {
+  managementKey: string;
   search: string;
   refresh: number;
   total: number;
@@ -209,6 +215,7 @@ export function ClientModels({
   onSelect: (model: ModelUsage) => void;
 }) {
   const { result, retry } = useSection<ModelUsage[]>(
+    managementKey,
     "report?" + search + "&section=client_models",
     refresh,
   );

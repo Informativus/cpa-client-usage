@@ -1,5 +1,5 @@
 diff --git a/src/features/plugins/PluginResourcePage.tsx b/src/features/plugins/PluginResourcePage.tsx
-index 051f035..a3be544 100644
+index 051f035..b066b73 100644
 --- a/src/features/plugins/PluginResourcePage.tsx
 +++ b/src/features/plugins/PluginResourcePage.tsx
 @@ -1,4 +1,4 @@
@@ -12,7 +12,7 @@ index 051f035..a3be544 100644
    resolvePluginAssetURL,
  } from './pluginResources';
  import styles from './PluginResourcePage.module.scss';
-+import { useClientUsageBridge, useClientUsageDocument } from './clientUsageBridge';
++import { useClientUsageBridge } from './clientUsageBridge';
  
  const hasStatus = (error: unknown, status: number) => isRecord(error) && error.status === status;
  
@@ -25,12 +25,11 @@ index 051f035..a3be544 100644
    useEffect(() => {
      void loadResource();
    }, [loadResource]);
-@@ -86,6 +85,14 @@ export function PluginResourcePage() {
+@@ -86,6 +85,13 @@ export function PluginResourcePage() {
    }, [data?.plugins, menuIndex, pluginID]);
  
    const iframeSrc = resource ? resolvePluginAssetURL(resource.menu.path, apiBase) : '';
 +  const frameRef = useRef<HTMLIFrameElement>(null);
-+  const usageDocument = useClientUsageDocument(resource?.pluginID ?? '', iframeSrc);
 +  const usageRefresh = useClientUsageBridge(frameRef, resource?.pluginID ?? '', iframeSrc);
 +  const refreshResource = useCallback(() => {
 +    if (usageRefresh.current) usageRefresh.current();
@@ -40,38 +39,26 @@ index 051f035..a3be544 100644
  
    return (
      <div className={styles.page}>
-@@ -111,10 +118,23 @@ export function PluginResourcePage() {
-             description={t('plugin_resource.empty_src_desc')}
-           />
+@@ -113,10 +119,11 @@ export function PluginResourcePage() {
          </div>
-+      ) : usageDocument.enabled && usageDocument.error ? (
-+        <div className={styles.stateShell}>
-+          <EmptyState
-+            title={t('plugin_resource.unavailable')}
-+            description={getErrorMessage(usageDocument.error, t('plugin_resource.load_failed'))}
-+          />
-+        </div>
-+      ) : usageDocument.enabled && usageDocument.html === undefined ? (
-+        <div className={styles.stateShell}>
-+          <div className={styles.statusPanel}>{t('common.loading')}</div>
-+        </div>
        ) : (
          <iframe
 +          ref={frameRef}
            className={styles.frame}
--          src={iframeSrc}
-+          src={usageDocument.enabled ? undefined : iframeSrc}
-+          srcDoc={usageDocument.enabled ? usageDocument.html : undefined}
+           src={iframeSrc}
            title={resource.label}
-           referrerPolicy="no-referrer"
+-          referrerPolicy="no-referrer"
++          referrerPolicy={resource.pluginID === 'client-usage' ? 'origin' : 'no-referrer'}
            allow="clipboard-read; clipboard-write"
+         />
+       )}
 diff --git a/src/features/plugins/clientUsageBridge.ts b/src/features/plugins/clientUsageBridge.ts
 new file mode 100644
-index 0000000..933ca8d
+index 0000000..89e57e1
 --- /dev/null
 +++ b/src/features/plugins/clientUsageBridge.ts
-@@ -0,0 +1,226 @@
-+import { useEffect, useRef, useState, type RefObject } from 'react';
+@@ -0,0 +1,152 @@
++import { useEffect, useRef, type RefObject } from 'react';
 +import { apiClient } from '@/services/api/client';
 +import { useAuthStore, useLanguageStore } from '@/stores';
 +import { normalizeApiBase } from '@/utils/connection';
@@ -86,71 +73,6 @@ index 0000000..933ca8d
 +  return method === 'POST' && ['keys/sync', 'keys/rename', 'accounts/sync'].includes(path);
 +}
 +
-+export function clientUsageDocumentURL(apiBase: string, pluginId: string, iframeSrc: string) {
-+  if (pluginId !== 'client-usage') return null;
-+  const base = normalizeApiBase(apiBase);
-+  try {
-+    if (new URL(iframeSrc).href !== `${base}/v0/resource/plugins/client-usage/dashboard`)
-+      return null;
-+    return `${base}/v0/management/plugins/client-usage/dashboard`;
-+  } catch {
-+    return null;
-+  }
-+}
-+
-+/** Fetch the document with the active CPA credential, without embedding that credential. */
-+export function useClientUsageDocument(pluginId: string, iframeSrc: string) {
-+  const apiBase = useAuthStore((state) => state.apiBase);
-+  const managementKey = useAuthStore((state) => state.managementKey);
-+  const connected = useAuthStore(
-+    (state) => state.isAuthenticated && state.connectionStatus === 'connected'
-+  );
-+  const url = clientUsageDocumentURL(apiBase, pluginId, iframeSrc);
-+  const revision = apiClient.getConnectionRevision();
-+  const [result, setResult] = useState<{
-+    url: string;
-+    revision: number;
-+    html?: string;
-+    error?: unknown;
-+  } | null>(null);
-+
-+  useEffect(() => {
-+    if (!url || !connected || !managementKey) return;
-+    const controller = new AbortController();
-+    const current = () =>
-+      !controller.signal.aborted && apiClient.getConnectionRevision() === revision;
-+    const client = apiClient.captureConnection(current);
-+    const load = async () => {
-+      try {
-+        let html: string;
-+        try {
-+          html = await client.get<string>(url, { responseType: 'text', signal: controller.signal });
-+        } catch (error) {
-+          // Older plugin releases have only the public document. Fetch it with the
-+          // same authenticated client so updating the panel first remains safe.
-+          if (!current() || !isRecord(error) || error.status !== 404) throw error;
-+          html = await client.get<string>(iframeSrc, {
-+            responseType: 'text',
-+            signal: controller.signal,
-+          });
-+        }
-+        if (current()) setResult({ url, revision, html });
-+      } catch (error) {
-+        if (current()) setResult({ url, revision, error });
-+      }
-+    };
-+    void load();
-+    return () => controller.abort();
-+  }, [url, iframeSrc, connected, managementKey, revision]);
-+
-+  const owned = connected && result?.url === url && result?.revision === revision;
-+  return {
-+    enabled: Boolean(url),
-+    html: owned ? result.html : undefined,
-+    error: owned ? result.error : undefined,
-+  };
-+}
-+
 +/** A narrow bridge for the locally installed client-usage plugin, never a generic HTTP proxy. */
 +export function useClientUsageBridge(
 +  frameRef: RefObject<HTMLIFrameElement | null>,
@@ -159,36 +81,29 @@ index 0000000..933ca8d
 +) {
 +  const apiBase = useAuthStore((state) => state.apiBase);
 +  const managementKey = useAuthStore((state) => state.managementKey);
-+  const connected = useAuthStore(
-+    (state) => state.isAuthenticated && state.connectionStatus === 'connected'
-+  );
++  const connected = useAuthStore((state) => state.connectionStatus === 'connected');
 +  const refresh = useRef<(() => void) | null>(null);
 +
 +  useEffect(() => {
-+    if (!connected || !managementKey || !clientUsageDocumentURL(apiBase, pluginId, iframeSrc))
-+      return;
++    if (pluginId !== 'client-usage' || !iframeSrc || !connected) return;
 +    const base = normalizeApiBase(apiBase);
-+    // srcdoc inherits the panel origin, including when CPA is on another origin.
-+    const frameOrigin = window.location.origin;
++    const expectedResource = `${base}/v0/resource/plugins/client-usage/dashboard`;
++    let target: URL;
++    try {
++      target = new URL(iframeSrc);
++      if (target.href !== expectedResource) return;
++    } catch {
++      return;
++    }
 +    let active = true;
 +    const revision = apiClient.getConnectionRevision();
-+    const current = () => {
-+      const auth = useAuthStore.getState();
-+      return (
-+        active &&
-+        auth.isAuthenticated &&
-+        auth.connectionStatus === 'connected' &&
-+        auth.apiBase === apiBase &&
-+        auth.managementKey === managementKey &&
-+        apiClient.getConnectionRevision() === revision
-+      );
-+    };
++    const current = () => active && apiClient.getConnectionRevision() === revision;
 +    const client = apiClient.captureConnection(current);
 +    const pluginBase = `${base}/v0/management/plugins/client-usage/`;
 +    const send = (body: Record<string, unknown>) => {
 +      frameRef.current?.contentWindow?.postMessage(
 +        { channel: CHANNEL, version: 1, ...body },
-+        frameOrigin
++        target.origin
 +      );
 +    };
 +    const context = () => {
@@ -203,7 +118,7 @@ index 0000000..933ca8d
 +    const onMessage = async (event: MessageEvent<unknown>) => {
 +      if (
 +        !current() ||
-+        event.origin !== frameOrigin ||
++        event.origin !== target.origin ||
 +        event.source !== frameRef.current?.contentWindow ||
 +        !isRecord(event.data) ||
 +        event.data.channel !== CHANNEL ||
@@ -223,8 +138,6 @@ index 0000000..933ca8d
 +      )
 +        return;
 +      const { id, path, method } = message;
-+      const source = event.source;
-+      const requestCurrent = () => current() && frameRef.current?.contentWindow === source;
 +      try {
 +        let body: unknown;
 +        if (method === 'GET') {
@@ -233,7 +146,7 @@ index 0000000..933ca8d
 +          });
 +        } else if (path === 'keys/sync') {
 +          const keys = await client.get<unknown>('/config/access/api-keys');
-+          if (!requestCurrent()) return;
++          if (!current()) return;
 +          if (!Array.isArray(keys) || !keys.every((key) => typeof key === 'string')) {
 +            throw new Error('Unexpected client key configuration');
 +          }
@@ -259,9 +172,9 @@ index 0000000..933ca8d
 +        } else {
 +          body = await client.post(pluginBase + path, {});
 +        }
-+        if (requestCurrent()) send({ id, ok: true, body });
++        if (current()) send({ id, ok: true, body });
 +      } catch (error) {
-+        if (requestCurrent()) {
++        if (current()) {
 +          send({
 +            id,
 +            ok: false,
@@ -299,15 +212,12 @@ index 0000000..933ca8d
 +}
 diff --git a/tests/clientUsageBridge.test.ts b/tests/clientUsageBridge.test.ts
 new file mode 100644
-index 0000000..1325205
+index 0000000..4fcf0aa
 --- /dev/null
 +++ b/tests/clientUsageBridge.test.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,29 @@
 +import { describe, expect, test } from 'bun:test';
-+import {
-+  allowedClientUsageRequest,
-+  clientUsageDocumentURL,
-+} from '../src/features/plugins/clientUsageBridge';
++import { allowedClientUsageRequest } from '../src/features/plugins/clientUsageBridge';
 +
 +describe('client usage bridge request boundary', () => {
 +  test('permits only plugin-owned reads and explicit metadata actions', () => {
@@ -333,28 +243,5 @@ index 0000000..1325205
 +    expect(allowedClientUsageRequest('report', 'DELETE')).toBe(false);
 +    expect(allowedClientUsageRequest('config', 'POST')).toBe(false);
 +    expect(allowedClientUsageRequest(null, 'GET')).toBe(false);
-+  });
-+});
-+
-+describe('authenticated client usage document', () => {
-+  const base = 'https://cpa.example/proxy';
-+  const path = `${base}/v0/resource/plugins/client-usage/dashboard`;
-+  test('maps only the exact declared resource to its management document', () => {
-+    expect(clientUsageDocumentURL(base, 'client-usage', path)).toBe(
-+      `${base}/v0/management/plugins/client-usage/dashboard`
-+    );
-+  });
-+  test('never sends the management credential to another origin or plugin', () => {
-+    for (const url of [
-+      'https://untrusted.example/dashboard',
-+      path + '?redirect=elsewhere',
-+      path + '#fragment',
-+      path + '/extra',
-+      'javascript:alert(1)',
-+      path.replace('client-usage', 'another-plugin'),
-+      path.replace('cpa.example', 'cpa.example@untrusted.example'),
-+    ])
-+      expect(clientUsageDocumentURL(base, 'client-usage', url)).toBeNull();
-+    expect(clientUsageDocumentURL(base, 'another-plugin', path)).toBeNull();
 +  });
 +});

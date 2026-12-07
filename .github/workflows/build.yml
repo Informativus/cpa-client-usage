@@ -117,40 +117,9 @@ jobs:
           path: |
             dist/*.zip
             dist/*.sha256
-  panel:
-    name: Build matching CPA session panel
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: router-for-me/Cli-Proxy-API-Management-Center
-          ref: d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d
-          path: cpamc
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.3'
-      - name: Apply, verify and build the scoped session adapter
-        working-directory: cpamc
-        run: |
-          git apply --check ../integrations/cpamc-client-usage.patch
-          git apply ../integrations/cpamc-client-usage.patch
-          bun install --frozen-lockfile
-          bun run verify
-      - name: Assemble companion panel files
-        run: |
-          mkdir panel-assets
-          cp cpamc/dist/index.html panel-assets/management-client-usage.html
-          cp integrations/cpamc-client-usage.patch panel-assets/
-          cp docs/RELEASE_NOTES.md panel-assets/UPGRADE.md
-      - uses: actions/upload-artifact@v4
-        with:
-          name: session-panel
-          if-no-files-found: error
-          path: panel-assets/*
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, panel]
+    needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -161,14 +130,10 @@ jobs:
           pattern: client-usage-*
           path: release-assets
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: session-panel
-          path: release-assets
       - name: Verify packages and assemble release checksums
         run: python3 scripts/verify-release.py release-assets "$GITHUB_REF_NAME"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/*.zip release-assets/checksums.txt release-assets/management-client-usage.html release-assets/cpamc-client-usage.patch release-assets/UPGRADE.md --verify-tag --prerelease --latest=false --title "CPA Client Usage $GITHUB_REF_NAME — CPA session login" --notes-file docs/RELEASE_NOTES.md
+          gh release create "$GITHUB_REF_NAME" release-assets/*.zip release-assets/checksums.txt --verify-tag --title "CPA Client Usage $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md

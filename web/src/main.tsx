@@ -185,9 +185,11 @@ function App() {
     failure_bucket: "",
     kind: "generate",
   });
-  const [connected, setConnected] = useState(false),
-    [connectionMessage, setConnectionMessage] =
-      useState("正在连接 CPA 当前登录…");
+  const [key, setKey] = useState(""),
+    [connected, setConnected] = useState(false),
+    [password, setPassword] = useState(""),
+    [loginError, setLoginError] = useState(""),
+    [loggingIn, setLoggingIn] = useState(false);
   const [report, setReport] = useState<Report | null>(null),
     [reportQuery, setReportQuery] = useState(""),
     [eventResult, setEventResult] = useState<{
@@ -221,6 +223,8 @@ function App() {
   const displayedPage = events ? Math.floor(events.offset / events.limit) : 0;
   const staleReport = Boolean(report && reportQuery !== filterQuery);
   const logout = () => {
+    setKey("");
+    setPassword("");
     setConnected(false);
     setReport(null);
     setReportQuery("");
@@ -229,23 +233,8 @@ function App() {
     setEventsLoading(false);
     setEventsError("");
     setHealth(null);
-    setConnectionMessage("CPA 登录已结束，请返回管理面板重新登录");
-    setEditing(null);
-    setExpanded(null);
-    setNotice("");
-    setError("");
+    setLoginError("连接已结束，请重新连接");
   };
-  useEffect(() => {
-    if (connected) return;
-    const timer = setTimeout(
-      () =>
-        setConnectionMessage(
-          "尚未连接 CPA 登录会话，请确认管理面板已更新并从插件菜单重新打开",
-        ),
-      5000,
-    );
-    return () => clearTimeout(timer);
-  }, [connected]);
   useEffect(
     () =>
       initBridge(
@@ -317,6 +306,7 @@ function App() {
     setLoading(true);
     setError("");
     request<Report>(
+      key,
       "report?" + filterQuery + (hourly ? "&bucket=hour" : ""),
       "GET",
       undefined,
@@ -341,7 +331,7 @@ function App() {
       active = false;
       controller.abort();
     };
-  }, [connected, filterQuery, hourly, refresh, validDates]);
+  }, [connected, key, filterQuery, hourly, refresh, validDates]);
   useEffect(() => {
     if (!connected || view !== "events" || !validDates) {
       setEventsLoading(false);
@@ -352,6 +342,7 @@ function App() {
     setEventsLoading(true);
     setEventsError("");
     request<EventPage>(
+      key,
       "events?" + filterQuery + "&limit=30&offset=" + page * 30,
       "GET",
       undefined,
@@ -373,7 +364,7 @@ function App() {
       active = false;
       controller.abort();
     };
-  }, [connected, filterQuery, view, page, refresh, validDates]);
+  }, [connected, key, filterQuery, view, page, refresh, validDates]);
   useEffect(() => {
     if (eventScroll.current) eventScroll.current.scrollTop = 0;
   }, [filterQuery, displayedPage]);
@@ -385,6 +376,22 @@ function App() {
   function update(field: keyof Filters, value: string) {
     changeFilters({ [field]: value });
     setSearch("");
+  }
+  async function login(e: React.FormEvent) {
+    e.preventDefault();
+    setLoggingIn(true);
+    setLoginError("");
+    try {
+      const value = await request<Health>(password, "health");
+      setKey(password);
+      setPassword("");
+      setHealth(value);
+      setConnected(true);
+    } catch (e) {
+      setLoginError((e as Error).message);
+    } finally {
+      setLoggingIn(false);
+    }
   }
   async function action(
     fn: () => Promise<unknown>,
@@ -454,15 +461,35 @@ function App() {
   );
   if (!connected)
     return (
-      <main className="session-shell">
-        <div className="session-card">
+      <main className="login-shell">
+        <div className="login-card">
           <div className="brand-mark">
             <Icon name="chart" size={28} />
           </div>
-          <h1>用量统计</h1>
-          <p role="status">{connectionMessage}</p>
+          <h1>连接用量统计</h1>
+          <form onSubmit={login}>
+            <label htmlFor="management-key">CPA 管理密钥</label>
+            <input
+              id="management-key"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="输入管理密钥"
+              autoComplete="off"
+              required
+            />
+            <button className="primary" disabled={loggingIn}>
+              {loggingIn ? "正在连接…" : "连接统计面板"}
+              <Icon name="arrow" />
+            </button>
+            {loginError && (
+              <p role="alert" className="error-text">
+                {loginError}
+              </p>
+            )}
+          </form>
           <p className="fineprint">
-            请从已登录的 CPA 管理面板打开。此页面不需要单独的密码。
+            密钥仅保存在本页内存中。已安装面板适配时会自动连接。
           </p>
         </div>
       </main>
@@ -689,6 +716,7 @@ function App() {
           />
         </div>
         <UsageQuality
+          managementKey={key}
           search={filterQuery}
           refresh={refresh}
           validDates={validDates}
@@ -718,7 +746,7 @@ function App() {
                     disabled={busy}
                     onClick={() =>
                       action(
-                        () => syncKeys(),
+                        () => syncKeys(key),
                         "已同步当前客户端 Key 和可读取的备注；已有历史继续保留",
                       )
                     }
@@ -735,7 +763,7 @@ function App() {
                     disabled={busy}
                     onClick={() =>
                       action(
-                        () => request("accounts/sync", "POST"),
+                        () => request(key, "accounts/sync", "POST"),
                         "已更新上游账号显示名称",
                       )
                     }
@@ -753,7 +781,7 @@ function App() {
                   }
                   onClick={() =>
                     action(
-                      () => downloadCSV(filters),
+                      () => downloadCSV(key, filters),
                       "CSV 已导出，包含当前筛选条件下的用量明细",
                       false,
                     )
@@ -859,12 +887,7 @@ function App() {
                                 ["输入", tokens(g.input)],
                                 ["输出", tokens(g.output)],
                                 ["推理", tokens(g.reasoning)],
-                                [
-                                  "缓存读取",
-                                  g.uncertain_cache_read > 0
-                                    ? "待核对"
-                                    : tokens(g.cache_read),
-                                ],
+                                ["缓存读取", g.uncertain_cache_read > 0 ? "待核对" : tokens(g.cache_read)],
                                 ["缓存创建", tokens(g.cache_write)],
                                 [
                                   "平均耗时",
@@ -896,6 +919,7 @@ function App() {
                             </dl>
                             {view === "clients" && open && validDates && (
                               <ClientModels
+                                managementKey={key}
                                 search={query({ ...filters, client: g.id })}
                                 refresh={refresh}
                                 total={g.total}
@@ -998,11 +1022,7 @@ function App() {
                               <td>{e.account}</td>
                               <td
                                 className="strong"
-                                title={
-                                  e.missing_usage || e.incomplete_usage
-                                    ? "未上报有效总量"
-                                    : number(e.Total) + " Token"
-                                }
+                                title={e.missing_usage || e.incomplete_usage ? "未上报有效总量" : number(e.Total) + " Token"}
                               >
                                 {e.missing_usage ? (
                                   <span className="muted">未报告</span>
@@ -1103,10 +1123,8 @@ function App() {
         <strong id="reading-note-title">统计口径</strong>
         <p>
           按用量记录统计，包含重试、账号切换与附加模型用量，不等同于客户端请求数。
-          总 Token 以 CPA
-          上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。
-          仅统计本插件启用后在当前 CPA
-          成功入库的用量，不代表账号全部消耗或剩余额度。
+          总 Token 以 CPA 上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。
+          仅统计本插件启用后在当前 CPA 成功入库的用量，不代表账号全部消耗或剩余额度。
         </p>
         {totals && totals.missing_usage > 0 && (
           <p className="missing-usage-note">
@@ -1116,15 +1134,13 @@ function App() {
         )}
         {totals && totals.incomplete_usage > 0 && (
           <p className="missing-usage-note">
-            有 {number(totals.incomplete_usage)}{" "}
-            条记录仅上报分项、未上报有效总量， 当前 Token
-            总量可能不完整，不自动估算。
+            有 {number(totals.incomplete_usage)} 条记录仅上报分项、未上报有效总量，
+            当前 Token 总量可能不完整，不自动估算。
           </p>
         )}
         {totals && totals.uncertain_cache_read > 0 && (
           <p className="missing-usage-note">
-            有 {number(totals.uncertain_cache_read)}{" "}
-            条历史或兼容记录的缓存读取待核对，
+            有 {number(totals.uncertain_cache_read)} 条历史或兼容记录的缓存读取待核对，
             无法从已存分项确认读取与创建的归属。原记录保留，总 Token 不受影响。
           </p>
         )}
@@ -1144,7 +1160,7 @@ function App() {
             e.preventDefault();
             if (editing)
               void action(async () => {
-                await request("keys/rename", "POST", {
+                await request(key, "keys/rename", "POST", {
                   id: editing.id,
                   name: newName,
                 });

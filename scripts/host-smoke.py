@@ -124,16 +124,8 @@ plugins:
             except OSError:pass
             time.sleep(.1)
         else:raise RuntimeError('plugin did not become ready')
-        for endpoint in ('dashboard', 'health', 'report', 'events', 'export'):
-            assert http('/v0/management/plugins/client-usage/'+endpoint,token='')[0]==401, endpoint
-            assert http('/v0/management/plugins/client-usage/health')[0]==200
-        assert http('/v0/management/plugins/client-usage/keys/sync', {}, token='')[0]==401
-        assert http('/v0/resource/plugins/client-usage/dashboard',token='')[0]==401
-        assert http('/v0/resource/plugins/client-usage/dashboard')[0]==401
-        assert http('/v0/management/plugins/client-usage/dashboard',token='synthetic-invalid-key')[0]==401
-        status, document=http('/v0/management/plugins/client-usage/dashboard')
-        assert status==200 and b'__CPA_BOOT__' not in document and key.encode() not in document
-        print('PASS: anonymous/wrong-key document and statistics requests return 401; public navigation denied; authenticated document contains no management key',flush=True)
+        assert http('/v0/management/plugins/client-usage/report',token='')[0]==401
+        status,shell=http('/v0/resource/plugins/client-usage/dashboard',token='');assert status==200 and keys[0].encode() not in shell
         status,raw=http('/v8/management/plugins');assert status==200 and b'client-usage' in raw
         status,_=http('/v0/management/plugins/client-usage/keys/sync',{'keys':[{'key':keys[0],'name':'超超'},{'key':keys[1],'name':'倚倚'},{'key':keys[2],'name':'凯凯'}]});assert status==200
         for token,model in [(keys[0],'codex-test'),(keys[0],'gemini-test'),(keys[1],'codex-test')]:
@@ -197,7 +189,7 @@ plugins:
         assert report['totals']['incomplete_usage']==0 and report['totals']['uncertain_cache_read']==0
         print('PASS: actual CPA registration/authentication; two client keys; Codex/Gemini non-stream and SSE; failure/missing usage; CSV; exact total 790 Token',flush=True)
         if args.keep:
-            info={'url':base,'dashboard':base+'/management.html#/plugin-pages/client-usage/0','management_key':key,'keys':keys,'port':port,'pid':proc.pid}
+            info={'url':base,'dashboard':base+'/v0/resource/plugins/client-usage/dashboard','management_key':key,'keys':keys,'port':port,'pid':proc.pid}
             info_path=root/'browser-test.json';info_path.write_text(json.dumps(info));info_path.chmod(0o600)
             print('BROWSER_READY '+str(info_path),flush=True)
             while proc.poll() is None:time.sleep(1)
