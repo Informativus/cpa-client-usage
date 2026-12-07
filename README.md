@@ -43,7 +43,7 @@ On Windows, keep the database in a directory whose permissions restrict access t
 
 Restart CPA and open **用量统计** in the management center's plugin section. The dashboard currently uses Chinese labels.
 
-To install through the store before the official listing is merged, add this plugin source and search for **CPA Client Usage**:
+The stable plugin is listed in the official store as **CPA Client Usage** (客户端 Key 用量统计). An optional alternate registry is:
 
 ```yaml
 plugins:
@@ -51,7 +51,9 @@ plugins:
     - "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/registry.json"
 ```
 
-The original management panel requires entering the management key in the plugin page. The optional [panel patch](integrations/cpamc-client-usage.patch) enables reuse of the panel's current login and header refresh controls. Its baseline and installation details are in the [Chinese guide](README_CN.md).
+Starting with v0.1.16, the dashboard uses the current CPA login and has no separate password form. **Update the companion `management-client-usage.html` before updating the native plugin.** Stock CPAMC does not implement the session bridge yet. The [panel patch](integrations/cpamc-client-usage.patch) adds authenticated document loading, scoped data requests, and header refresh. Login works without remembering the password. Direct navigation to the old public dashboard returns 401; HTML, statistics, and CSV are served through CPA management authentication. The iframe never receives the management key.
+
+v0.1.16 is a prerelease requiring the companion panel; v0.1.15 remains the plugin-store stable release until official panel integration is available. Existing collection and stored history are retained. See the [Chinese guide](README_CN.md) for installation and the pinned panel baseline.
 
 ## Accounting and storage
 
@@ -78,7 +80,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.15_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.16_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

@@ -1,6 +1,3 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
-
 export type Totals = {
   calls: number;
   failures: number;
@@ -138,9 +135,13 @@ const waiting = new Map<
 >();
 const parentOrigin = (() => {
   try {
-    return new URL(document.referrer).origin;
+    return window.parent.location.origin;
   } catch {
-    return location.origin;
+    try {
+      return new URL(document.referrer).origin;
+    } catch {
+      return location.origin;
+    }
   }
 })();
 export function resetBridge() {
@@ -157,7 +158,12 @@ export function initBridge(
   onRefresh: () => void,
 ) {
   const listener = (e: MessageEvent) => {
-    if (e.source !== window.parent || e.origin !== parentOrigin) return;
+    if (
+      window.parent === window ||
+      e.source !== window.parent ||
+      e.origin !== parentOrigin
+    )
+      return;
     const v = e.data;
     if (!v || v.channel !== "cpa-client-usage" || v.version !== 1) return;
     if (v.type === "context") {
@@ -202,6 +208,10 @@ export function bridgeRequest<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  if (!bridge)
+    return Promise.reject(
+      new APIError("请从已登录的 CPA 管理面板打开用量统计", 401),
+    );
   if (signal?.aborted) return Promise.reject(signal.reason);
   const id = String(++serial);
   return new Promise((resolve, reject) => {
@@ -235,34 +245,14 @@ export function bridgeRequest<T>(
     );
   });
 }
-export async function request<T>(
-  key: string,
+// All data requests belong to the parent CPA session. The iframe never holds a key.
+export function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  if (bridge) return bridgeRequest<T>(path, method, body, signal);
-  const response = await fetch(boot.api + "/" + path, {
-    method,
-    signal,
-    headers: {
-      Authorization: "Bearer " + key,
-      "Content-Type": "application/json",
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "omit",
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    let error = "查询失败，请稍后重试";
-    try {
-      error = (await response.json()).error || error;
-    } catch {}
-    if (response.status === 401) error = "管理密钥无效或登录已失效";
-    throw new APIError(error, response.status);
-  }
-  return response.json() as Promise<T>;
+  return bridgeRequest<T>(path, method, body, signal);
 }
 export function query(f: Filters) {
   return new URLSearchParams(
@@ -292,88 +282,12 @@ export function daysBefore(day: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-// Read existing panel names only on explicit import. Never read its saved management key.
-function decodePanelNames(raw: string): unknown {
-  if (!raw.startsWith("enc::v2::")) {
-    if (raw.startsWith("enc::")) return {};
-    return JSON.parse(raw);
-  }
-  const salt = new TextEncoder().encode(
-      "cli-proxy-api-webui::secure-storage|" + location.host,
-    ),
-    bytes = Uint8Array.from(atob(raw.slice(9)), (c) => c.charCodeAt(0));
-  for (let i = 0; i < bytes.length; i++) bytes[i] ^= salt[i % salt.length];
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-export async function syncKeys(key: string) {
-  if (bridge) return bridgeRequest("keys/sync", "POST", { from_panel: true });
-  const prefix = boot.api.slice(0, boot.api.indexOf("/v0/management"));
-  const response = await fetch(
-    prefix + "/v8/management/config/access/api-keys",
-    {
-      headers: { Authorization: "Bearer " + key },
-      cache: "no-store",
-      credentials: "omit",
-    },
-  );
-  if (!response.ok)
-    throw new APIError(
-      "无法读取 v8 客户端 Key 配置，请核对 CPA 版本",
-      response.status,
-    );
-  const raw: unknown = await response.json();
-  if (!Array.isArray(raw) || !raw.every((v) => typeof v === "string"))
-    throw new Error("客户端 Key 配置格式不受支持");
-  let names: Record<string, string> = {};
-  let apiBase = location.origin + prefix;
-  try {
-    if (window.parent !== window) {
-      const doc = window.parent.document;
-      void doc;
-      apiBase = new URL(window.parent.location.href).origin + prefix;
-    }
-    const saved = localStorage.getItem("api-key-names:v1:" + apiBase);
-    if (saved) {
-      const value = decodePanelNames(saved);
-      if (value && typeof value === "object" && !Array.isArray(value))
-        names = value as Record<string, string>;
-    }
-  } catch {}
-  const keys = raw.map((value) => {
-    const hash = bytesToHex(
-      sha256(
-        new TextEncoder().encode(
-          JSON.stringify(["api-key-name", apiBase, value]),
-        ),
-      ),
-    );
-    return {
-      key: value,
-      name: typeof names[hash] === "string" ? names[hash] : "",
-    };
-  });
-  await request(key, "keys/sync", "POST", { keys });
+export function syncKeys() {
+  return bridgeRequest("keys/sync", "POST", { from_panel: true });
 }
 
-export async function downloadCSV(key: string, filters: Filters) {
-  let csv: string;
-  if (bridge) {
-    csv = await bridgeRequest<string>("export?" + query(filters));
-  } else {
-    const res = await fetch(boot.api + "/export?" + query(filters), {
-      headers: { Authorization: "Bearer " + key },
-      cache: "no-store",
-      credentials: "omit",
-    });
-    if (!res.ok) {
-      let message = "导出失败";
-      try {
-        message = (await res.json()).error || message;
-      } catch {}
-      throw new APIError(message, res.status);
-    }
-    csv = await res.text();
-  }
+export async function downloadCSV(filters: Filters) {
+  const csv = await bridgeRequest<string>("export?" + query(filters));
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" }),
     url = URL.createObjectURL(blob),
     a = document.createElement("a");

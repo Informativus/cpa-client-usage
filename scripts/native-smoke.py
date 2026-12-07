@@ -61,7 +61,9 @@ with tempfile.TemporaryDirectory(prefix='cpa-native-test-') as temp:
     assert report['health']['duplicates_since_start']==3
     query['provider']=['gemini']
     assert json.loads(get('/v0/management/plugins/client-usage/report',query))['totals']['total']==170
-    shell=get('/v0/resource/plugins/client-usage/dashboard').decode()
+    denied=rpc('management.handle', {'Method':'GET','Path':'/v0/resource/plugins/client-usage/dashboard'})
+    assert denied['StatusCode']==401
+    shell=get('/v0/management/plugins/client-usage/dashboard').decode()
     assert '__CPA_BOOT__' not in shell and 'sk-client-one-123456' not in shell
     plugin.shutdown()
     rpc('plugin.register',{'schema_version':11,'config_yaml':config})

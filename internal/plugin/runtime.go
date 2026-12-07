@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.15"
+const Version = "0.1.16"
 const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
@@ -165,7 +165,7 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		base, resource := r.base, r.resource
 		r.mu.Unlock()
 		routes := []any{}
-		for _, p := range []string{"health", "report", "events", "export"} {
+		for _, p := range []string{"dashboard", "health", "report", "events", "export"} {
 			routes = append(routes, map[string]string{"Method": "GET", "Path": base + "/" + p})
 		}
 		for _, p := range []string{"keys/sync", "keys/rename", "accounts/sync"} {
@@ -217,9 +217,14 @@ func (r *Runtime) Handle(req Request) Response {
 		resource = "/v0/resource/plugins/" + ID
 	}
 	if req.Path == resource+"/dashboard" && req.Method == "GET" {
+		// Browser navigation cannot carry the panel's bearer credential. Serve the
+		// document only through the host-authenticated management route instead.
+		return errorResponse(http.StatusUnauthorized, "Open usage statistics from the signed-in CPA management panel (session bridge required)")
+	}
+	if req.Path == base+"/dashboard" && req.Method == "GET" {
 		boot, _ := json.Marshal(map[string]any{"api": base, "timezone": r.timezone, "version": Version})
 		body := bytes.ReplaceAll(web.Dashboard, []byte("__CPA_BOOT__"), boot)
-		return Response{200, http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "X-Content-Type-Options": {"nosniff"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'"}}, body}
+		return Response{200, http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "X-Content-Type-Options": {"nosniff"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}}, body}
 	}
 	if !strings.HasPrefix(req.Path, base+"/") {
 		return errorResponse(404, "not found")

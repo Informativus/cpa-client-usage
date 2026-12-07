@@ -53,25 +53,47 @@ func TestNativeRPCRegistrationAndRouteContract(t *testing.T) {
 	if reg["ok"] != true {
 		t.Fatal(reg)
 	}
-	resp := r.Handle(Request{Method: "GET", Path: "/v0/resource/plugins/client-usage/dashboard"})
+	resp := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/dashboard"})
 	if resp.StatusCode != 200 || strings.Contains(string(resp.Body), "__CPA_BOOT__") {
 		t.Fatal("dashboard boot injection failed")
 	}
 }
 
-func TestPublicResourceIsOnlyStaticShell(t *testing.T) {
+func TestPublicResourceRejectsDashboardNavigation(t *testing.T) {
 	r := testRuntime(t)
 	req := Request{Method: "GET", Path: "/v0/resource/plugins/client-usage/dashboard"}
 	resp := r.Handle(req)
-	body := string(resp.Body)
-	if strings.Contains(body, "identity_secret") || strings.Contains(body, "sk-actual-private") {
-		t.Fatal("resource leaked data")
+	if resp.StatusCode != 401 || strings.Contains(string(resp.Body), "<html") {
+		t.Fatal("public navigation must not serve the dashboard")
 	}
 	if resp.Headers.Get("Cache-Control") != "no-store" {
 		t.Fatal(resp.Headers)
 	}
 	if r.Handle(Request{Method: "POST", Path: req.Path}).StatusCode != 404 {
 		t.Fatal("resource accepts POST")
+	}
+}
+
+func TestDashboardIsRegisteredOnlyAsAuthenticatedManagementDocument(t *testing.T) {
+	r := testRuntime(t)
+	reg := decode(t, r.Call("management.register", []byte(`{"BasePath":"/v0/management","ResourceBasePath":"/v0/resource/plugins/client-usage"}`)))
+	result := reg["result"].(map[string]any)
+	found := false
+	for _, value := range result["routes"].([]any) {
+		route := value.(map[string]any)
+		if route["Path"] == "/v0/management/plugins/client-usage/dashboard" && route["Method"] == "GET" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("authenticated document route missing")
+	}
+	resp := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/dashboard"})
+	if resp.StatusCode != 200 || strings.Contains(string(resp.Body), "__CPA_BOOT__") {
+		t.Fatal("dashboard boot injection failed")
+	}
+	if !strings.Contains(resp.Headers.Get("Content-Security-Policy"), "connect-src 'none'") {
+		t.Fatal("dashboard must not send authenticated requests itself")
 	}
 }
 

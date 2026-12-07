@@ -874,13 +874,13 @@ td small {
 .empty p {
   font-size: 13px;
 }
-.login-shell {
+.session-shell {
   min-height: 100vh;
   display: grid;
   place-items: center;
   padding: 30px;
 }
-.login-card {
+.session-card {
   width: 100%;
   max-width: 460px;
   padding: 38px;
@@ -899,25 +899,13 @@ td small {
   border-radius: 15px;
   margin-bottom: 25px;
 }
-.login-card h1 {
+.session-card h1 {
   font-size: 26px;
-}
-.login-card h1 {
   margin-bottom: 20px;
 }
-.login-card form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.login-card label,
 .name-dialog label {
   font-size: 12px;
   color: var(--text-secondary);
-}
-.login-card input {
-  width: 100%;
-  padding: 12px;
 }
 .primary {
   background: var(--primary-solid);
@@ -930,10 +918,6 @@ td small {
 .primary:hover:not(:disabled) {
   background: var(--primary-solid-hover);
   color: var(--primary-contrast);
-}
-.login-card .primary {
-  margin-top: 5px;
-  justify-content: space-between;
 }
 .fineprint {
   color: var(--text-tertiary);
@@ -1064,10 +1048,10 @@ td small {
   .reading-note p {
     grid-column: 1;
   }
-  .login-card {
+  .session-card {
     padding: 28px;
   }
-  .login-card h1 {
+  .session-card h1 {
     font-size: 24px;
   }
 }

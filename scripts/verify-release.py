@@ -41,5 +41,11 @@ for name, library in sorted(expected.items()):
             sys.exit(f"{name}: expected only {library} at the ZIP root, found {libraries}")
     manifest.append(entry)
 
+for name in ("management-client-usage.html", "cpamc-client-usage.patch", "UPGRADE.md"):
+    asset = directory / name
+    if not asset.is_file() or asset.stat().st_size == 0:
+        sys.exit(f"Missing companion panel asset: {name}")
+    manifest.append(f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {name}")
+
 (directory / "checksums.txt").write_text("\n".join(manifest) + "\n")
-print(f"Verified {len(manifest)} packages for {tag}")
+print(f"Verified {len(expected)} packages and 3 companion panel files for {tag}")
