@@ -31,6 +31,8 @@ plugins/darwin/arm64/client-usage.dylib
 
 本版提供 macOS、Linux 和 Windows 的 amd64、arm64 安装包。手动安装时，按宿主架构选择 `plugins/<系统>/<架构>/`：macOS 使用 `darwin` 和 `client-usage.dylib`，Linux 使用 `linux` 和 `client-usage.so`，Windows 使用 `windows` 和 `client-usage.dll`。Linux 包以 Debian 12 / glibc 2.36 为构建基线。
 
+在 Windows 上，请将数据库放在仅 CPA 服务账户和管理员可访问的目录中。数据库及其附属文件会继承目录的访问权限。
+
 合并下面配置到现有 `config.yaml`，不要覆盖原来的账号、Key 和其他配置：
 
 ```yaml

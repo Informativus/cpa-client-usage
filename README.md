@@ -39,6 +39,8 @@ plugins:
       retention_days: 0
 ```
 
+On Windows, keep the database in a directory whose permissions restrict access to the CPA service account and administrators. The database and its companion files inherit that directory’s access rules.
+
 Restart CPA and open **用量统计** in the management center's plugin section. The dashboard currently uses Chinese labels.
 
 To install through the store before the official listing is merged, add this plugin source and search for **CPA Client Usage**:

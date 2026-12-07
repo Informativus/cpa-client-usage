@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -128,9 +129,15 @@ func TestPersistenceRenameSyncAndPrivacy(t *testing.T) {
 	if strings.Contains(string(jsonBytes), key) {
 		t.Fatal("API exposed secret")
 	}
-	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0600 {
-		t.Fatal("database permissions", info.Mode())
+	// Windows uses inherited access-control lists rather than POSIX permission bits.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0600 {
+			t.Fatal("database permissions", info.Mode())
+		}
 	}
 }
 

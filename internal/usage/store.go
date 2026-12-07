@@ -59,7 +59,7 @@ func Open(path string) (*Store, error) {
 	if err = os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
 		return nil, err
 	}
-	// Create before opening SQLite so database and sidecars inherit private permissions.
+	// Create before opening SQLite to set private Unix permissions. Windows inherits the directory ACL.
 	file, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
