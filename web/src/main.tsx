@@ -7,6 +7,8 @@ import {
   daysBefore,
   downloadCSV,
   initBridge,
+  hasBridge,
+  panelSessionKey,
   number,
   query,
   request,
@@ -187,9 +189,7 @@ function App() {
   });
   const [key, setKey] = useState(""),
     [connected, setConnected] = useState(false),
-    [password, setPassword] = useState(""),
-    [loginError, setLoginError] = useState(""),
-    [loggingIn, setLoggingIn] = useState(false);
+    [sessionMessage, setSessionMessage] = useState("正在连接 CPA 当前登录…");
   const [report, setReport] = useState<Report | null>(null),
     [reportQuery, setReportQuery] = useState(""),
     [eventResult, setEventResult] = useState<{
@@ -224,7 +224,6 @@ function App() {
   const staleReport = Boolean(report && reportQuery !== filterQuery);
   const logout = () => {
     setKey("");
-    setPassword("");
     setConnected(false);
     setReport(null);
     setReportQuery("");
@@ -233,7 +232,11 @@ function App() {
     setEventsLoading(false);
     setEventsError("");
     setHealth(null);
-    setLoginError("连接已结束，请重新连接");
+    setSessionMessage("请返回 CPA 登录后，从插件菜单重新打开用量统计");
+    setEditing(null);
+    setExpanded(null);
+    setNotice("");
+    setError("");
   };
   useEffect(
     () =>
@@ -249,6 +252,51 @@ function App() {
       ),
     [],
   );
+  useEffect(() => {
+    let previous: string | null | undefined;
+    let pending: AbortController | undefined;
+    const sync = () => {
+      if (hasBridge()) return;
+      const next = panelSessionKey();
+      if (next === previous) return;
+      previous = next;
+      pending?.abort();
+      logout();
+      if (!next) {
+        setSessionMessage(
+          "当前 CPA 登录未保存或不可读取。请使用同源管理面板，并在 CPA 登录时勾选记住密码。",
+        );
+        return;
+      }
+      const controller = new AbortController();
+      pending = controller;
+      setSessionMessage("正在验证 CPA 当前登录…");
+      request<Health>(next, "health", "GET", undefined, controller.signal).then(
+        (value) => {
+          if (controller.signal.aborted || hasBridge()) return;
+          setKey(next);
+          setHealth(value);
+          setConnected(true);
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted || hasBridge()) return;
+          setSessionMessage(
+            error instanceof Error
+              ? error.message
+              : "无法连接 CPA，请重新登录后刷新",
+          );
+        },
+      );
+    };
+    sync();
+    window.addEventListener("storage", sync);
+    const timer = setInterval(sync, 1000);
+    return () => {
+      pending?.abort();
+      clearInterval(timer);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   useEffect(() => {
     try {
       if (window.parent !== window) {
@@ -377,22 +425,6 @@ function App() {
     changeFilters({ [field]: value });
     setSearch("");
   }
-  async function login(e: React.FormEvent) {
-    e.preventDefault();
-    setLoggingIn(true);
-    setLoginError("");
-    try {
-      const value = await request<Health>(password, "health");
-      setKey(password);
-      setPassword("");
-      setHealth(value);
-      setConnected(true);
-    } catch (e) {
-      setLoginError((e as Error).message);
-    } finally {
-      setLoggingIn(false);
-    }
-  }
   async function action(
     fn: () => Promise<unknown>,
     message: string,
@@ -466,30 +498,10 @@ function App() {
           <div className="brand-mark">
             <Icon name="chart" size={28} />
           </div>
-          <h1>连接用量统计</h1>
-          <form onSubmit={login}>
-            <label htmlFor="management-key">CPA 管理密钥</label>
-            <input
-              id="management-key"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="输入管理密钥"
-              autoComplete="off"
-              required
-            />
-            <button className="primary" disabled={loggingIn}>
-              {loggingIn ? "正在连接…" : "连接统计面板"}
-              <Icon name="arrow" />
-            </button>
-            {loginError && (
-              <p role="alert" className="error-text">
-                {loginError}
-              </p>
-            )}
-          </form>
+          <h1>用量统计</h1>
+          <p role="status">{sessionMessage}</p>
           <p className="fineprint">
-            密钥仅保存在本页内存中。已安装面板适配时会自动连接。
+            使用 CPA 官方登录，无需设置或输入插件密码。
           </p>
         </div>
       </main>
@@ -887,7 +899,12 @@ function App() {
                                 ["输入", tokens(g.input)],
                                 ["输出", tokens(g.output)],
                                 ["推理", tokens(g.reasoning)],
-                                ["缓存读取", g.uncertain_cache_read > 0 ? "待核对" : tokens(g.cache_read)],
+                                [
+                                  "缓存读取",
+                                  g.uncertain_cache_read > 0
+                                    ? "待核对"
+                                    : tokens(g.cache_read),
+                                ],
                                 ["缓存创建", tokens(g.cache_write)],
                                 [
                                   "平均耗时",
@@ -1022,7 +1039,11 @@ function App() {
                               <td>{e.account}</td>
                               <td
                                 className="strong"
-                                title={e.missing_usage || e.incomplete_usage ? "未上报有效总量" : number(e.Total) + " Token"}
+                                title={
+                                  e.missing_usage || e.incomplete_usage
+                                    ? "未上报有效总量"
+                                    : number(e.Total) + " Token"
+                                }
                               >
                                 {e.missing_usage ? (
                                   <span className="muted">未报告</span>
@@ -1123,8 +1144,10 @@ function App() {
         <strong id="reading-note-title">统计口径</strong>
         <p>
           按用量记录统计，包含重试、账号切换与附加模型用量，不等同于客户端请求数。
-          总 Token 以 CPA 上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。
-          仅统计本插件启用后在当前 CPA 成功入库的用量，不代表账号全部消耗或剩余额度。
+          总 Token 以 CPA
+          上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。
+          仅统计本插件启用后在当前 CPA
+          成功入库的用量，不代表账号全部消耗或剩余额度。
         </p>
         {totals && totals.missing_usage > 0 && (
           <p className="missing-usage-note">
@@ -1134,13 +1157,15 @@ function App() {
         )}
         {totals && totals.incomplete_usage > 0 && (
           <p className="missing-usage-note">
-            有 {number(totals.incomplete_usage)} 条记录仅上报分项、未上报有效总量，
-            当前 Token 总量可能不完整，不自动估算。
+            有 {number(totals.incomplete_usage)}{" "}
+            条记录仅上报分项、未上报有效总量， 当前 Token
+            总量可能不完整，不自动估算。
           </p>
         )}
         {totals && totals.uncertain_cache_read > 0 && (
           <p className="missing-usage-note">
-            有 {number(totals.uncertain_cache_read)} 条历史或兼容记录的缓存读取待核对，
+            有 {number(totals.uncertain_cache_read)}{" "}
+            条历史或兼容记录的缓存读取待核对，
             无法从已存分项确认读取与创建的归属。原记录保留，总 Token 不受影响。
           </p>
         )}

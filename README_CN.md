@@ -2,7 +2,7 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.15`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.17`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -55,17 +55,23 @@ plugins:
 
 ## 与官方管理面板配合
 
-### 保留原版 CPAMC
+### 直接使用官方原版 CPAMC（无需升级面板）
 
-直接安装原生插件即可打开页面。需要在插件页输入一次 CPA 管理密钥，密钥只保存在本页内存中。
+插件遵循官方[受信任资源页模式](https://github.com/router-for-me/CLIProxyAPIDocs/blob/main/docs/cn/plugin/management-api.md)，自动复用管理中心已保存的登录，不再显示独立密码框。
 
-同源情况下自动跟随父页面主题。“同步 Key / 备注”会读取 v8 客户端 Key 配置，并尝试导入当前浏览器中对应连接的 CPAMC 备注。读取不到备注时保留插件已有名称，也可以在统计表中手动改名。
+1. 使用 CPA 自带的同源 `management.html`，登录时勾选官方的“记住密码”。
+2. 从官方侧栏的插件区域打开“用量统计”，插件会自动验证并连接。
+3. 退出 CPA 后会清除当前页面的连接和数据。直接打开独立插件地址只显示登录提示，不读取统计。
 
-跨域面板无法直接读取父页面存储，不能保证备注自动导入；用下面的适配版可解决登录与备注通信。
+管理密钥只由 CPA 自身的登录功能保存；插件不另外写入密码、Cookie 或会话文件。跨源部署或未勾选“记住密码”时，官方不会提供可读取的管理密钥，因此显示返回 CPA 登录的提示，不会退回插件密码输入框。
 
-### 使用随附的 CPAMC 适配文件
+统计、明细、同步和导出接口继续由 CPA 管理鉴权保护。公开的资源 URL 只提供静态页面代码，不包含统计数据或管理密钥，不能当作数据访问凭证。
 
-随附 `management-client-usage.html` 是基于官方 CPAMC 指定提交构建的完整面板，仅增加这个插件的通信桥。备份原 `management.html` 后，将它重命名为 `management.html`，放到 CPA 实际提供管理面板的静态目录。目录因你的部署方式、`MANAGEMENT_STATIC_PATH` 设置而异，不要直接覆盖一个未经确认的路径。
+同源情况下自动跟随父页面主题。“同步 Key / 备注”读取 v8 客户端 Key 配置，并尝试导入当前浏览器中对应连接的 CPAMC 备注。
+
+### 已有可选面板适配（非必需）
+
+旧版本提供的 `management-client-usage.html` 是基于官方 CPAMC 指定提交构建的完整面板，仅增加这个插件的通信桥。备份原 `management.html` 后，将它重命名为 `management.html`，放到 CPA 实际提供管理面板的静态目录。目录因你的部署方式、`MANAGEMENT_STATIC_PATH` 设置而异，不要直接覆盖一个未经确认的路径。
 
 如使用定制面板，合并：
 
@@ -110,7 +116,7 @@ bun run verify
 
 修改 `database_path` 会切换数据库，不会自动迁移旧历史。升级前备份；自 v0.1.13 起自动迁移到数据库 schema 2，保留历史、身份与备注，旧版插件无法直接读取升级后的数据库；如需回退请使用升级前备份。运行时用 SQLite backup API/兼容工具，或者停止 CPA 后复制数据库及尚未合并的 WAL 文件，不能只复制一个仍在写入的主文件就认为备份完整。
 
-JSON 统计接口由 CPA 管理鉴权保护；无鉴权页面资源只包含静态壳和接口路径。插件自身不新增公开数据接口，也不读取官方面板保存的管理密钥。
+JSON/CSV 统计接口由 CPA 管理鉴权保护；公开页面资源只包含静态壳和接口路径。插件仅在官方同源插件菜单中读取当前连接的已保存管理登录，验证连接匹配；退出、切换连接或登录信息不可读时停止请求，不复制保存管理密钥。插件不新增未鉴权的数据接口。
 
 ## 兼容性与本次验证
 
@@ -141,11 +147,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.15_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.17_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.15_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.17_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。

@@ -1,3 +1,4 @@
+import { readSavedPanelKey } from "./panelSession";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
@@ -108,6 +109,41 @@ declare global {
   }
 }
 export const boot = window.__CPA_USAGE__;
+// Only reuse an active, same-origin CPA parent; a direct resource URL has no session.
+export function panelSessionKey(): string | null {
+  try {
+    if (
+      window.parent === window ||
+      window.parent.location.origin !== location.origin
+    )
+      return null;
+    if (
+      !/^#\/plugin-pages\/client-usage\/\d+(?:[?]|$)/.test(
+        window.parent.location.hash,
+      )
+    )
+      return null;
+    const api = new URL(boot.api, location.href);
+    if (api.origin !== location.origin) return null;
+    const base =
+      api.origin +
+      api.pathname.replace(/\/v0\/management\/plugins\/client-usage$/, "");
+    return readSavedPanelKey(
+      window.parent.localStorage,
+      window.parent.location.host,
+      base,
+    );
+  } catch {
+    return null;
+  }
+}
+function requirePanelSession(key: string) {
+  if (!key || panelSessionKey() !== key)
+    throw new APIError(
+      "请返回 CPA 登录；同源自动连接需要在 CPA 登录时勾选记住密码",
+      401,
+    );
+}
 export class APIError extends Error {
   constructor(
     message: string,
@@ -157,7 +193,12 @@ export function initBridge(
   onRefresh: () => void,
 ) {
   const listener = (e: MessageEvent) => {
-    if (e.source !== window.parent || e.origin !== parentOrigin) return;
+    if (
+      window.parent === window ||
+      e.source !== window.parent ||
+      e.origin !== parentOrigin
+    )
+      return;
     const v = e.data;
     if (!v || v.channel !== "cpa-client-usage" || v.version !== 1) return;
     if (v.type === "context") {
@@ -243,6 +284,7 @@ export async function request<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (bridge) return bridgeRequest<T>(path, method, body, signal);
+  requirePanelSession(key);
   const response = await fetch(boot.api + "/" + path, {
     method,
     signal,
@@ -262,7 +304,9 @@ export async function request<T>(
     if (response.status === 401) error = "管理密钥无效或登录已失效";
     throw new APIError(error, response.status);
   }
-  return response.json() as Promise<T>;
+  const value = (await response.json()) as T;
+  requirePanelSession(key);
+  return value;
 }
 export function query(f: Filters) {
   return new URLSearchParams(
@@ -292,7 +336,7 @@ export function daysBefore(day: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-// Read existing panel names only on explicit import. Never read its saved management key.
+// Decode existing panel remarks only on explicit import; panelSession handles login reuse.
 function decodePanelNames(raw: string): unknown {
   if (!raw.startsWith("enc::v2::")) {
     if (raw.startsWith("enc::")) return {};
@@ -307,6 +351,7 @@ function decodePanelNames(raw: string): unknown {
 }
 export async function syncKeys(key: string) {
   if (bridge) return bridgeRequest("keys/sync", "POST", { from_panel: true });
+  requirePanelSession(key);
   const prefix = boot.api.slice(0, boot.api.indexOf("/v0/management"));
   const response = await fetch(
     prefix + "/v8/management/config/access/api-keys",
@@ -360,6 +405,7 @@ export async function downloadCSV(key: string, filters: Filters) {
   if (bridge) {
     csv = await bridgeRequest<string>("export?" + query(filters));
   } else {
+    requirePanelSession(key);
     const res = await fetch(boot.api + "/export?" + query(filters), {
       headers: { Authorization: "Bearer " + key },
       cache: "no-store",
@@ -373,6 +419,7 @@ export async function downloadCSV(key: string, filters: Filters) {
       throw new APIError(message, res.status);
     }
     csv = await res.text();
+    requirePanelSession(key);
   }
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" }),
     url = URL.createObjectURL(blob),
