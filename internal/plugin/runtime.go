@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.20"
+const Version = "0.1.21"
 const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
@@ -173,17 +173,12 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		}
 		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
 	case "usage.handle":
-		var record usage.Record
-		if err := json.Unmarshal(raw, &record); err != nil {
-			return nil, errors.New("invalid usage event")
-		}
 		r.mu.RLock()
 		defer r.mu.RUnlock()
 		if r.store == nil {
 			return nil, errors.New("plugin not configured")
 		}
-		_, err := r.store.Ingest(record)
-		if err != nil {
+		if err := r.store.IngestJSON(raw); err != nil {
 			return nil, errors.New("usage record could not be committed; inspect plugin health")
 		}
 		return map[string]any{}, nil

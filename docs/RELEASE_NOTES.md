@@ -1,19 +1,13 @@
-## CPA Client Usage v0.1.20
+## CPA Client Usage v0.1.21
 
-- 从原版 CPA 管理面板打开统计页时，自动补齐当前浏览器中可读取的 Key 备注。已有插件备注会保留，未命名条目直接显示脱敏 Key。点击「同步 Key」可更新整个配置列表和已有名称。
-- 插件载入时提前套用官方面板主题，并在首次载入统计时使用与官方一致的骨架样式。统计页右上角可原地刷新，图表、表格和当前筛选在请求期间保持可见。
-- 加强日期快捷选项、趋势指标和统计标签页的选中对比度。
-- 操作成功提示沿用官方通知卡片的样式、图标和计时逻辑。
-- 点击筛选标题时保持当前焦点，点击下拉按钮或使用键盘即可展开选项。
-- 修复部分时区在午夜切换夏令时造成的日期范围和旧库迁移偏差。后台按批清理已过期的每日汇总。
-
-升级时沿用原有 `database_path` 即可继续使用历史数据。若旧版已在午夜切换夏令时的时区把历史汇总到错误日期，需要升级前保留的逐请求数据库才能重新归档。
+- 成功率和 Token 占比可以区分极小比例与真正的 0% 或 100%。对已有记录但缺少有效总量的分组，面板显示「—」或「未上报总量」。按天查询的趋势数据也包含缓存创建 Token。
+- 记录类型筛选改为「生成记录」和「非生成记录」。默认查看生成记录。非生成记录可能包含计数或凭证失败，显示范围取决于 CPA 发出的用量回调。
+- 设置历史保留期限后，超过期限的迟到记录会被忽略。健康接口提供对应计数，格式错误的回调也会计入接收错误。
+- 本版沿用原有每日汇总格式、数据库路径和 CPA 管理面板。更新插件后可继续查看已有历史。
 
 ## English
 
-- Fill missing client names from the stock panel’s saved browser remarks when opening the dashboard. Manual sync can refresh the full client list and apply changed remarks.
-- Apply the panel theme before the dashboard renders. Use the refresh button in the dashboard to update the report in place, keeping charts and tables visible.
-- Improve selected-state contrast and match the stock panel’s success notifications. Filter headings are static text, while dropdown buttons remain keyboard accessible.
-- Correct daily reporting and legacy migration around midnight daylight-saving changes. Prune expired daily totals in batches.
-
-Keep the existing `database_path` when upgrading to retain usage history.
+- Distinguish small percentages from exact 0% or 100%. Mark recorded usage with missing totals as unknown. Daily trend data now includes cache creation tokens.
+- Clarify the generation filter. Non-generation records can include token counts and credential failures when CPA emits usage callbacks.
+- Apply the same calendar-day retention cutoff to late arrivals and cleanup. Report expired arrivals and include malformed callbacks in the health diagnostics.
+- Keep the existing database path to retain daily history when upgrading.

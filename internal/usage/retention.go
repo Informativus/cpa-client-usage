@@ -47,7 +47,7 @@ func (s *Store) ConfigureRetention(days int) {
 			now := time.Now()
 			cutoff := now.UTC().AddDate(0, 0, -days)
 			if s.dailyZone != nil {
-				cutoff = calendarDayOffset(now.In(s.dailyZone), -days, s.dailyZone)
+				cutoff = s.retentionCutoff(now, days)
 			}
 			s.pruneExpired(ctx, cutoff)
 			select {
@@ -57,6 +57,10 @@ func (s *Store) ConfigureRetention(days int) {
 			}
 		}
 	}()
+}
+
+func (s *Store) retentionCutoff(now time.Time, days int) time.Time {
+	return calendarDayOffset(now.In(s.dailyZone), -days, s.dailyZone)
 }
 
 func (s *Store) pruneBatch(ctx context.Context, cutoff time.Time) (records int64, more bool, err error) {

@@ -1,6 +1,11 @@
 import { useId, useRef, useState } from "react";
 import { number, type Bucket, type Group } from "./api";
-import { formatTokens, type TokenUnit } from "./format";
+import {
+  allTotalsMissing,
+  formatPercent,
+  formatTokens,
+  type TokenUnit,
+} from "./format";
 
 const providerNames: Record<string, string> = {
   claude: "Claude",
@@ -30,6 +35,10 @@ export function UsageTrend({
   );
   const index = active !== null && active < buckets.length ? active : peak;
   const selected = buckets[index];
+  const selectedTotalMissing =
+    selected &&
+    metric === "Total" &&
+    allTotalsMissing(selected.Calls, selected.Total);
   const peakValue = buckets[peak]?.[metric] ?? 0;
   const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, peakValue / 4)));
   const step = Math.ceil(peakValue / (4 * magnitude)) * magnitude || 1;
@@ -86,8 +95,12 @@ export function UsageTrend({
       ) : selected ? (
         <>
           <div className="trend-readout">
-            <strong title={number(selected[metric])}>
-              {format(selected[metric])}{" "}
+            <strong
+              title={
+                selectedTotalMissing ? "未上报总量" : number(selected[metric])
+              }
+            >
+              {selectedTotalMissing ? "—" : format(selected[metric])}{" "}
               <small>{metric === "Total" ? "Token" : "条"}</small>
             </strong>
             <span>
@@ -125,7 +138,7 @@ export function UsageTrend({
                     }
                     key={bucket.at}
                     tabIndex={i === index ? 0 : -1}
-                    aria-label={`${fullDate(bucket)}，${number(bucket.Total)} Token，${number(bucket.Calls)} 条记录，${number(bucket.Failed)} 条失败`}
+                    aria-label={`${fullDate(bucket)}，${allTotalsMissing(bucket.Calls, bucket.Total) ? "未上报总量" : number(bucket.Total) + " Token"}，${number(bucket.Calls)} 条记录，${number(bucket.Failed)} 条失败`}
                     onMouseEnter={() => setActive(i)}
                     onFocus={() => setActive(i)}
                     onBlur={() => setActive(null)}
@@ -186,6 +199,7 @@ const namedColors: Record<string, string> = {
 export function ProviderShare({
   groups,
   total,
+  unknownTotal,
   unit,
   selected,
   onSelect,
@@ -194,6 +208,7 @@ export function ProviderShare({
   loading: boolean;
   groups: Group[];
   total: number;
+  unknownTotal: boolean;
   unit: TokenUnit;
   selected: string;
   onSelect: (id: string) => void;
@@ -232,7 +247,9 @@ export function ProviderShare({
       >
         {!loading && (
           <div>
-            <strong title={number(total)}>{formatTokens(total, unit)}</strong>
+            <strong title={unknownTotal ? "未上报总量" : number(total)}>
+              {unknownTotal ? "—" : formatTokens(total, unit)}
+            </strong>
             <span>总 Token</span>
           </div>
         )}
@@ -241,7 +258,7 @@ export function ProviderShare({
         <div className="loading-skeleton share-skeleton" aria-hidden="true" />
       ) : entries.length ? (
         <div className="share-list">
-          {entries.map(({ group, color, share }) => (
+          {entries.map(({ group, color }) => (
             <button
               aria-pressed={selected === group.id}
               className="share-entry"
@@ -252,11 +269,21 @@ export function ProviderShare({
               <span className="share-name" title={group.name}>
                 {providerNames[group.id] ?? group.name}
               </span>
-              <strong title={number(group.total)}>
-                {formatTokens(group.total, unit)}
+              <strong
+                title={
+                  allTotalsMissing(group.calls, group.total)
+                    ? "未上报总量"
+                    : number(group.total)
+                }
+              >
+                {allTotalsMissing(group.calls, group.total)
+                  ? "—"
+                  : formatTokens(group.total, unit)}
               </strong>
               <span className="share-percent">
-                {share > 0 && share < 0.1 ? "<0.1" : share.toFixed(1)}%
+                {allTotalsMissing(group.calls, group.total)
+                  ? "—"
+                  : formatPercent(group.total, total)}
               </span>
             </button>
           ))}

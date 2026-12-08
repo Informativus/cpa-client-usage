@@ -34,6 +34,7 @@ export type Bucket = {
   Output: number;
   Reasoning: number;
   CacheRead: number;
+  CacheWrite: number;
   Total: number;
 };
 export type Report = {

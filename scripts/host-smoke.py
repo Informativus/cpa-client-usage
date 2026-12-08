@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Test the plugin inside an actual CPA process, using only local mock upstreams."""
 import argparse
+from collections import Counter, defaultdict
 import contextlib
+import csv
+from datetime import datetime, timedelta, timezone
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -166,7 +170,6 @@ plugins:
         status,body=http('/v0/management/plugins/client-usage/report?section=client_models&client='+client)
         models=json.loads(body)
         assert status==200 and {row['provider']:row['total'] for row in models}=={'codex':300,'gemini':340},models
-        assert http('/v0/management/plugins/client-usage/export')[0]==200
         # Read the isolated CPA queue once. Compare each token field against
         # the plugin's daily rollups, without matching or storing execution IDs.
         status, queue_body = http('/v8/management/observability/usage/queue?count=100')
@@ -177,13 +180,50 @@ plugins:
         rows = json.loads(day_body)['items']
         assert sum(row['calls'] for row in rows) == 6
         assert len(rows) < 6 and all('id' not in row for row in rows)
+        token_fields = {
+            'input_tokens': ('input', '输入 Token'), 'output_tokens': ('output', '输出 Token'),
+            'reasoning_tokens': ('reasoning', '推理 Token'), 'cache_read_tokens': ('cache_read', '缓存读取 Token'),
+            'cache_creation_tokens': ('cache_write', '缓存创建 Token'), 'total_tokens': ('total', '总 Token'),
+        }
+        scope = [(row['day'], row['client'], row['provider'], row['model']) for row in rows]
+        assert len(set(scope)) == len(scope)
+        status, csv_body = http('/v0/management/plugins/client-usage/export')
+        assert status == 200
+        exported = list(csv.DictReader(io.StringIO(csv_body.decode('utf-8-sig'))))
+        assert len(exported) == len(rows)
+        for row, output in zip(rows, exported):
+            for field, label in [('day','日期'), ('client','客户端备注'), ('masked','脱敏 Key'),
+                                 ('provider','供应商'), ('model','模型'), ('account','账号')]:
+                assert row[field] == output[label], label
+            for field, label in [*token_fields.values(), ('calls','用量记录'), ('failures','失败记录'),
+                                 ('missing_usage','用量缺失记录'), ('incomplete_usage','用量不完整记录'),
+                                 ('uncertain_cache_read','缓存读取待核对记录')]:
+                assert row[field] == int(output[label]), label
+            for field, label in [('avg_latency_ms','平均耗时 ms'), ('avg_ttft_ms','流式平均首字延迟 ms')]:
+                value = row[field]
+                assert output[label] == ('' if value is None else f'{value:.6f}'), label
         if args.no_official_queue:
             assert queued == []
         else:
             assert len(queued) == 6
-            for official_field, plugin_field in [('input_tokens','input'), ('output_tokens','output'), ('reasoning_tokens','reasoning'), ('cache_read_tokens','cache_read'), ('cache_creation_tokens','cache_write'), ('total_tokens','total')]:
-                expected = sum(row['tokens'][official_field] for row in queued)
-                assert sum(row[plugin_field] for row in rows) == report['totals'][plugin_field] == expected
+            # Compare each client/provider/model/day, so swapped assignments cannot
+            # cancel out in the overall total. This fixture has one account per provider.
+            expected = defaultdict(Counter)
+            labels = dict(zip(keys, ['超超', '倚倚', '凯凯']))
+            shanghai = timezone(timedelta(hours=8))
+            for record in queued:
+                day = datetime.fromisoformat(record['timestamp'].replace('Z','+00:00')).astimezone(shanghai).date()
+                bucket = expected[(day.isoformat(), labels[record['api_key']], record['provider'], record['model'])]
+                bucket['calls'] += 1
+                bucket['failures'] += record['failed']
+                for source, (field, _) in token_fields.items():
+                    bucket[field] += record['tokens'][source]
+            assert set(expected) == set(scope)
+            for identity, row in zip(scope, rows):
+                for field, value in expected[identity].items():
+                    assert row[field] == value, (identity, field)
+            for field, _ in token_fields.values():
+                assert sum(group[field] for group in expected.values()) == report['totals'][field], field
         assert report['totals']['total'] == 790
         assert sum(group['total'] for group in report['clients']) == 790
         assert sum(group['total'] for group in report['providers']) == 790

@@ -108,6 +108,10 @@ func TestCSVEscapesFormulaAndLifecycleErrors(t *testing.T) {
 	if env["ok"] != false {
 		t.Fatal(env)
 	}
+	env = decode(t, r.Call("usage.handle", []byte(`{"RequestedAt":"invalid-time"}`)))
+	if env["ok"] != false || r.Store().Health()["ingest_errors_since_start"] != int64(2) {
+		t.Fatal("invalid and malformed callbacks must both appear in health")
+	}
 	env = decode(t, r.Call("plugin.register", []byte(`{"schema_version":1}`)))
 	if env["ok"] != false {
 		t.Fatal("old schema accepted")

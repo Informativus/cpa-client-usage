@@ -62,14 +62,15 @@ Use the dashboard’s refresh button to update the report in place while keeping
 ## Accounting and storage
 
 - Counts represent deduplicated **usage records**, including retries, account switches, and additional-model billing records. They are not exact client or upstream request counts. Rates and latency summaries use the same record unit.
+- The default view shows generation records. The non-generation filter uses CPA’s callback flag and may include counts and credential failures. Count-only endpoints appear only when CPA publishes a usage record.
 - Total tokens use CPA's reported total. Cache and reasoning counters can overlap with input or output counters.
 - Missing usage remains visible in record and failure counts. Partial records without a reported total are explicitly flagged, without guessing a sum.
 - Explicit zero cache reads remain zero. Ambiguous historical or legacy cache counters are marked for review; summed counters remain available through JSON and CSV.
 - The official usage callback supplies all token counters. The plugin does not consume the official destructive, short-lived usage queue. The upstream API-key endpoint exposes recent success and failure counters, rather than historical client-key token totals.
 - Schema 3 converts earlier request rows into daily totals and validates counts and token sums before committing. Identities and remarks are preserved. Individual execution details, hourly trends, and exact P95 are no longer available after conversion. Back up the SQLite database before upgrading if you need to roll back or keep the original details.
 - Daily rows are grouped by calendar day, client key, provider, model, account, execution kind and outcome. The database uses the zone selected when daily aggregation is initialized. Average latency and streaming time to first token use only positive measurements. CSV exports daily summaries.
-- The database stores HMAC client identifiers and masked key suffixes plus short-lived execution fingerprints for replay protection. Raw keys, individual request fields, bodies, and response headers are not persisted. Fingerprints are rotated after about 24 hours as new events arrive.
-- Upgrades, restarts, and the default CPA uninstall preserve the database. The explicit **清空统计** action requires confirmation and deletes all usage totals while keeping remarks and configuration. A positive retention period keeps today and the preceding configured number of calendar days. SQLite reuses freed pages, so deleting history may leave the file size unchanged.
+- The database stores HMAC client identifiers and masked key suffixes plus short-lived execution fingerprints for replay protection. Raw keys, individual request fields, bodies, and response headers are not persisted. Fingerprints are rotated after about 24 hours as new events arrive. A replay after its fingerprint expires can be counted again.
+- Upgrades, restarts, and the default CPA uninstall preserve the database. The explicit **清空统计** action requires confirmation and deletes all usage totals while keeping remarks and configuration. A positive retention period keeps today and the preceding configured number of calendar days. Late arrivals outside this window are ignored. SQLite reuses freed pages, so deleting history may leave the file size unchanged.
 
 ## Build and validate
 
@@ -84,7 +85,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.20_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.21_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

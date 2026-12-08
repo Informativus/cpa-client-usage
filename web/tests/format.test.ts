@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatTokens} from '../src/format';
+import {allTotalsMissing, formatPercent, formatTokens} from '../src/format';
 import {resolveDropdownStyle} from '../src/components/ui/selectPosition';
 
 test('Token display uses M and Chinese 亿 without changing accounting values',()=>{
@@ -20,4 +20,16 @@ test('official CPAMC dropdown stays inside a small viewport and opens upwards ne
   assert.equal(down.left,20);assert.equal(down.top,146);assert.equal(down.width,300);
   const up=resolveDropdownStyle({left:600,right:800,top:690,bottom:730,width:200},680,760);
   assert.equal(up.bottom,76);assert.equal(up.left,472);assert.equal(up.maxHeight,240);
+});
+
+test('small fractions and missing totals stay distinguishable from exact endpoints', () => {
+  assert.equal(formatPercent(0, 0), '—');
+  assert.equal(formatPercent(0, 4000), '0.0%');
+  assert.equal(formatPercent(1, 4000), '<0.1%');
+  assert.equal(formatPercent(3999, 4000), '>99.9%');
+  assert.equal(formatPercent(4000, 4000), '100.0%');
+  assert.equal(formatPercent(5, 6), '83.3%');
+  assert.equal(allTotalsMissing(2, 0), true);
+  assert.equal(allTotalsMissing(3, 150), false);
+  assert.equal(allTotalsMissing(0, 0), false);
 });

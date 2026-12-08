@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -31,6 +32,7 @@ type Store struct {
 	duplicates         atomic.Int64
 	clearedBefore      atomic.Int64
 	ignoredBeforeClear atomic.Int64
+	ignoredExpired     atomic.Int64
 	opened             time.Time
 	retention          retentionWorker
 	dailyZone          *time.Location
@@ -221,6 +223,17 @@ func MaskKey(key string) string {
 	return string(r[:3]) + "••••••" + string(r[len(r)-3:])
 }
 
+// IngestJSON counts decoding failures alongside rejected or uncommitted records.
+func (s *Store) IngestJSON(raw []byte) error {
+	var record Record
+	if err := json.Unmarshal(raw, &record); err != nil {
+		s.errors.Add(1)
+		return errors.New("invalid usage event")
+	}
+	_, err := s.Ingest(record)
+	return err
+}
+
 func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	defer func() {
 		if err != nil {
@@ -283,6 +296,16 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 		return false, nil
 	}
 
+	var observedAt, recordDay time.Time
+	if s.dailyZone != nil {
+		observedAt = s.clock()
+		recordDay = dayStart(r.RequestedAt, s.dailyZone)
+		if days := s.retention.days.Load(); days > 0 && recordDay.Before(s.retentionCutoff(observedAt, int(days))) {
+			s.ignoredExpired.Add(1)
+			return false, nil
+		}
+	}
+
 	tx, e := s.db.Begin()
 	if e != nil {
 		return false, e
@@ -298,7 +321,6 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	}
 	if s.dailyZone != nil {
 		at := r.RequestedAt.UnixMilli()
-		observedAt := s.clock()
 		result, e := tx.Exec("INSERT INTO recent_executions(id,at) VALUES(?,?) ON CONFLICT DO NOTHING", executionFingerprint(r.RequestID), observedAt.UnixMilli())
 		if e != nil {
 			return false, e
@@ -315,7 +337,7 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 		if !r.Stream {
 			effectiveTTFT = 0
 		}
-		_, e = tx.Exec(dailyUpsert, dayStart(r.RequestedAt, s.dailyZone).UnixMilli(), client, provider, model, account, generate, r.Failed, statusClass(r.Failed, r.Failure.StatusCode), at,
+		_, e = tx.Exec(dailyUpsert, recordDay.UnixMilli(), client, provider, model, account, generate, r.Failed, statusClass(r.Failed, r.Failure.StatusCode), at,
 			r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens,
 			missing, r.Detail.TotalTokens == 0 && !missing, !cacheReadReported && cacheRead > 0 && r.Detail.CacheCreationTokens > 0,
 			latency, latency > 0, effectiveTTFT, effectiveTTFT > 0)
@@ -486,12 +508,12 @@ func (s *Store) SyncAccounts(entries []AccountInput) error {
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.20", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.21", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "ignored_before_clear_since_start": s.ignoredBeforeClear.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,
 		"retention_days": s.retention.days.Load(), "pruned_since_start": s.retention.pruned.Load(),
-		"retention_errors_since_start": s.retention.errors.Load(),
+		"retention_errors_since_start": s.retention.errors.Load(), "ignored_expired_since_start": s.ignoredExpired.Load(),
 	}
 }
 
@@ -647,18 +669,18 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 }
 
 type Bucket struct {
-	At                                                        string `json:"at"`
-	Calls, Failed, Input, Output, Reasoning, CacheRead, Total int64
+	At                                                                    string `json:"at"`
+	Calls, Failed, Input, Output, Reasoning, CacheRead, CacheWrite, Total int64
 }
 
 func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	w, a := where(f)
 	// Aggregate on the UTC minute first, then map through the actual IANA zone in Go.
 	// This supports DST and non-integer-hour offsets without SQLite timezone globals.
-	statement := "SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM events e" + w + " GROUP BY e.at/60000 ORDER BY e.at/60000"
+	statement := "SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.cache_write),SUM(e.total) FROM events e" + w + " GROUP BY e.at/60000 ORDER BY e.at/60000"
 	if s.daily {
 		f.Bucket = "day"
-		statement = "SELECT e.at,SUM(e.calls),SUM(e.failed*e.calls),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM daily_usage e" + w + " GROUP BY e.at ORDER BY e.at"
+		statement = "SELECT e.at,SUM(e.calls),SUM(e.failed*e.calls),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.cache_write),SUM(e.total) FROM daily_usage e" + w + " GROUP BY e.at ORDER BY e.at"
 	}
 	rows, err := s.db.Query(statement, a...)
 	if err != nil {
@@ -673,7 +695,7 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	for rows.Next() {
 		var ms int64
 		var b Bucket
-		if err = rows.Scan(&ms, &b.Calls, &b.Failed, &b.Input, &b.Output, &b.Reasoning, &b.CacheRead, &b.Total); err != nil {
+		if err = rows.Scan(&ms, &b.Calls, &b.Failed, &b.Input, &b.Output, &b.Reasoning, &b.CacheRead, &b.CacheWrite, &b.Total); err != nil {
 			return nil, err
 		}
 		t := time.UnixMilli(ms).In(loc)
@@ -693,6 +715,7 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 		old.Output += b.Output
 		old.Reasoning += b.Reasoning
 		old.CacheRead += b.CacheRead
+		old.CacheWrite += b.CacheWrite
 		old.Total += b.Total
 	}
 	if err = rows.Err(); err != nil {

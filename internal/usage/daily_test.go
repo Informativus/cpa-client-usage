@@ -258,3 +258,158 @@ func TestMigrationAttributesBothRepeatedMidnightHoursToLocalDay(t *testing.T) {
 		t.Fatal(total, err)
 	}
 }
+
+func TestExpiredLateRecordCannotRestorePrunedHistory(t *testing.T) {
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenDaily(filepath.Join(t.TempDir(), "late.sqlite"), zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 8, 0, 30, 0, 0, zone)
+	s.clock = func() time.Time { return now }
+	s.retention.days.Store(1)
+	expired := sample("expired-late", "synthetic-client", "codex")
+	expired.RequestedAt = time.Date(2026, 12, 7, 0, 0, 0, 0, zone).Add(-time.Nanosecond)
+	ok, err := s.Ingest(expired)
+	if err != nil || ok || s.Health()["ignored_expired_since_start"] != int64(1) {
+		t.Fatal(ok, err, s.Health())
+	}
+	current := expired
+	current.RequestID = "in-retention"
+	current.RequestedAt = expired.RequestedAt.Add(time.Nanosecond)
+	ingest(t, s, current)
+	f, err := ParseDailyFilter(nil, now, zone.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Summary(f)
+	if err != nil || got.Calls != 1 || got.Total != 150 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestDailyAccountingAcrossFilters(t *testing.T) {
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenDaily(filepath.Join(t.TempDir(), "totals.sqlite"), zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Callbacks reuse a model name, a client key and an auth ID across providers.
+	// The first two callbacks also share a daily bucket and the same parent trace.
+	midnight := time.Date(2026, 12, 7, 0, 0, 0, 0, zone)
+	generation, nonGeneration := true, false
+	var zero int64
+	records := []Record{
+		{RequestID: "a", APIKey: "key-a", Provider: "codex", AuthID: "one", Detail: Detail{InputTokens: 10, OutputTokens: 4, TotalTokens: 14, CacheReadTokens: &zero, CachedTokens: 2, ReasoningTokens: 2}},
+		{RequestID: "b", APIKey: "key-a", Provider: "codex", AuthID: "one", Detail: Detail{InputTokens: 21, OutputTokens: 9, TotalTokens: 30, CachedTokens: 3, ReasoningTokens: 4}},
+		{RequestID: "c", APIKey: "key-a", Provider: "codex", AuthID: "two", Failed: true},
+		{RequestID: "d", APIKey: "key-b", Provider: "gemini", AuthID: "one", Detail: Detail{InputTokens: 30, OutputTokens: 10, TotalTokens: 48, ReasoningTokens: 8, CachedTokens: 7}},
+		{RequestID: "e", APIKey: "key-b", Provider: "codex", AuthID: "one", Generate: &nonGeneration, Failed: true, Detail: Detail{InputTokens: 5, CachedTokens: 2, CacheCreationTokens: 3}},
+		{RequestID: "f", Provider: "gemini", Generate: &generation, Detail: Detail{TotalTokens: 17}},
+	}
+	records[2].Failure.StatusCode = 429
+	records[4].Failure.StatusCode = 503
+	for i := range records {
+		r := &records[i]
+		r.Model = "shared-model"
+		r.TraceID = "shared-trace"
+		r.IsNativeKey = r.APIKey != ""
+		r.RequestedAt = midnight.Add(time.Duration(i-2) * time.Minute)
+		r.Stream = i < 2
+		r.Latency = time.Duration(i+1) * time.Millisecond
+		r.TTFT = time.Duration(i+1) * time.Millisecond
+		ingest(t, s, *r)
+		if ok, err := s.Ingest(*r); ok || err != nil {
+			t.Fatal("replay", i, ok, err)
+		}
+	}
+	if err := s.SyncAccounts([]AccountInput{{ID: "one", Provider: "codex", Label: "primary"}}); err != nil {
+		t.Fatal(err)
+	}
+	accountGroups, err := s.Groups(window(t), "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var primary string
+	for _, g := range accountGroups {
+		if g.Name == "primary" {
+			primary = g.ID
+		}
+	}
+	if primary == "" {
+		t.Fatal("missing labelled Codex account")
+	}
+
+	// Each expected tuple is calculated from the callbacks above, independently of SQL.
+	type counters struct{ calls, failed, input, output, reasoning, read, write, total, missing, partial, uncertain int64 }
+	for _, tc := range []struct {
+		name  string
+		query url.Values
+		want  counters
+	}{
+		{"all", url.Values{"kind": {"all"}}, counters{6, 2, 66, 23, 14, 12, 3, 109, 1, 1, 1}},
+		{"generation", nil, counters{5, 1, 61, 23, 14, 10, 0, 109, 1, 0, 0}},
+		{"before midnight", url.Values{"end": {"2026-12-06"}}, counters{2, 0, 31, 13, 6, 3, 0, 44, 0, 0, 0}},
+		{"after midnight", url.Values{"start": {"2026-12-07"}, "kind": {"all"}}, counters{4, 2, 35, 10, 8, 9, 3, 65, 1, 1, 1}},
+		{"client, model and account", url.Values{"client": {s.ClientID("key-a", "", true)}, "model": {"shared-model"}, "account": {primary}}, counters{2, 0, 31, 13, 6, 3, 0, 44, 0, 0, 0}},
+		{"shared model other provider", url.Values{"provider": {"gemini"}, "model": {"shared-model"}, "status": {"success"}}, counters{2, 0, 30, 10, 8, 7, 0, 65, 0, 0, 0}},
+		{"unattributed", url.Values{"client": {"unattributed"}}, counters{calls: 1, total: 17}},
+		{"generation failure", url.Values{"status": {"failed"}, "failure_bucket": {"429"}}, counters{calls: 1, failed: 1, missing: 1}},
+		{"non-generation failure", url.Values{"kind": {"count"}, "failure_bucket": {"5xx"}}, counters{1, 1, 5, 0, 0, 2, 3, 0, 0, 1, 1}},
+		{"wrong account", url.Values{"account": {primary}, "provider": {"gemini"}}, counters{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := tc.query
+			if q == nil {
+				q = url.Values{}
+			}
+			if !q.Has("start") {
+				q.Set("start", "2026-12-06")
+			}
+			if !q.Has("end") {
+				q.Set("end", "2026-12-07")
+			}
+			f, err := ParseDailyFilter(q, midnight, zone.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Summary(f)
+			actual := counters{got.Calls, got.Failures, got.Input, got.Output, got.Reasoning, got.CacheRead, got.CacheWrite, got.Total, got.MissingUsage, got.IncompleteUsage, got.UncertainCacheRead}
+			if err != nil || actual != tc.want {
+				t.Fatalf("summary %+v, want %+v (%v)", actual, tc.want, err)
+			}
+			if tc.name == "all" && (got.AvgLatency == nil || *got.AvgLatency != 3.5 || got.AvgTTFT == nil || *got.AvgTTFT != 1.5) {
+				t.Fatal("incorrect weighted averages", got)
+			}
+			buckets, err := s.Trend(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var trend counters
+			for _, b := range buckets {
+				trend.calls += b.Calls
+				trend.failed += b.Failed
+				trend.input += b.Input
+				trend.output += b.Output
+				trend.reasoning += b.Reasoning
+				trend.read += b.CacheRead
+				trend.write += b.CacheWrite
+				trend.total += b.Total
+			}
+			wantTrend := tc.want
+			wantTrend.missing, wantTrend.partial, wantTrend.uncertain = 0, 0, 0
+			if trend != wantTrend {
+				t.Fatalf("trend %+v, want %+v", trend, wantTrend)
+			}
+		})
+	}
+}

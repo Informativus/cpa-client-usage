@@ -36,7 +36,12 @@ import {
 } from "./components/ui/NotificationContainer";
 import { Select } from "./components/ui/Select";
 import { DateRangePicker } from "./components/ui/DateRangePicker";
-import { formatTokens, type TokenUnit } from "./format";
+import {
+  allTotalsMissing,
+  formatPercent,
+  formatTokens,
+  type TokenUnit,
+} from "./format";
 import { ProviderShare, UsageTrend } from "./UsageCharts";
 import {
   ClientModels,
@@ -720,8 +725,8 @@ function App() {
               value={filters.kind}
               onChange={(value) => update("kind", value)}
               options={[
-                { value: "generate", label: "模型生成" },
-                { value: "count", label: "仅计数" },
+                { value: "generate", label: "生成记录" },
+                { value: "count", label: "非生成记录" },
                 { value: "all", label: "全部类型" },
               ]}
             />
@@ -771,12 +776,16 @@ function App() {
           {[
             [
               "总 Token",
-              totals ? tokens(totals.total) : "—",
-              totals &&
-              unit !== "full" &&
-              tokens(totals.total) !== number(totals.total)
-                ? number(totals.total) + " Token"
-                : "CPA 上报总量",
+              totals && !allTotalsMissing(totals.calls, totals.total)
+                ? tokens(totals.total)
+                : "—",
+              totals && allTotalsMissing(totals.calls, totals.total)
+                ? "当前记录均未上报有效总量"
+                : totals &&
+                    unit !== "full" &&
+                    tokens(totals.total) !== number(totals.total)
+                  ? number(totals.total) + " Token"
+                  : "CPA 上报总量",
             ],
             [
               "用量记录",
@@ -785,11 +794,8 @@ function App() {
             ],
             [
               "记录成功率",
-              totals?.calls
-                ? (
-                    ((totals.calls - totals.failures) / totals.calls) *
-                    100
-                  ).toFixed(1) + "%"
+              totals
+                ? formatPercent(totals.calls - totals.failures, totals.calls)
                 : "—",
               totals?.calls ? number(totals.failures) + " 条失败" : "暂无记录",
             ],
@@ -833,6 +839,9 @@ function App() {
             groups={report?.providers ?? []}
             loading={initialLoading}
             total={totals?.total ?? 0}
+            unknownTotal={
+              !!totals && allTotalsMissing(totals.calls, totals.total)
+            }
             unit={unit}
             selected={staleReport ? "" : filters.provider}
             onSelect={(id) => update("provider", id)}
@@ -1004,14 +1013,21 @@ function App() {
                               )}
                             </span>
                             <span className="rank-usage">
-                              <strong title={number(g.total) + " Token"}>
-                                {tokens(g.total)}
+                              <strong
+                                title={
+                                  allTotalsMissing(g.calls, g.total)
+                                    ? "未上报总量"
+                                    : number(g.total) + " Token"
+                                }
+                              >
+                                {allTotalsMissing(g.calls, g.total)
+                                  ? "—"
+                                  : tokens(g.total)}
                               </strong>
                               <small>
-                                {share > 0 && share < 0.1
-                                  ? "<0.1"
-                                  : share.toFixed(1)}
-                                %
+                                {allTotalsMissing(g.calls, g.total)
+                                  ? "—"
+                                  : formatPercent(g.total, totals?.total ?? 0)}
                               </small>
                               <span className="rank-bar" aria-hidden="true">
                                 <i style={{ width: share + "%" }} />
@@ -1175,10 +1191,13 @@ function App() {
                               <td>{row.account}</td>
                               <td
                                 className="strong"
-                                title={number(row.total) + " Token"}
+                                title={
+                                  allTotalsMissing(row.calls, row.total)
+                                    ? "未上报总量"
+                                    : number(row.total) + " Token"
+                                }
                               >
-                                {row.missing_usage + row.incomplete_usage ===
-                                  row.calls && row.total === 0
+                                {allTotalsMissing(row.calls, row.total)
                                   ? "未上报总量"
                                   : tokens(row.total)}
                               </td>
@@ -1283,6 +1302,12 @@ function App() {
             有 {number(totals.uncertain_cache_read)}{" "}
             条历史或兼容记录的缓存读取待核对，
             无法从已存分项确认读取与创建的归属。汇总沿用宿主上报的总 Token。
+          </p>
+        )}
+        {filters.kind !== "generate" && (
+          <p>
+            非生成记录按 CPA 上报收录，可能包含计数或凭证异常。CPA
+            未上报的操作不会出现在这里。
           </p>
         )}
         {(health?.retention_days ?? 0) > 0 && (

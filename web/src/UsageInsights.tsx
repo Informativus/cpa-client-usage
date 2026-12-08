@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { number, request } from "./api";
-import { formatTokens, type TokenUnit } from "./format";
+import { allTotalsMissing, formatTokens, type TokenUnit } from "./format";
 
 export const failureLabels = {
   "429": "HTTP 429",
@@ -222,8 +222,16 @@ export function ClientModels({
                   />
                 </span>
                 <span className="client-model-number">
-                  <strong title={number(model.total) + " Token"}>
-                    {formatTokens(model.total, unit)}
+                  <strong
+                    title={
+                      allTotalsMissing(model.calls, model.total)
+                        ? "未上报总量"
+                        : number(model.total) + " Token"
+                    }
+                  >
+                    {allTotalsMissing(model.calls, model.total)
+                      ? "—"
+                      : formatTokens(model.total, unit)}
                   </strong>
                   <small>{number(model.calls)} 条</small>
                 </span>
