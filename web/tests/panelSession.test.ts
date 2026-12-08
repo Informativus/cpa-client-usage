@@ -91,6 +91,7 @@ test("logout, unremembered login, wrong connection and retired formats cannot au
 });
 test("requests stop when the parent logs out and late responses cannot restore old data", async () => {
   let storage = fixture(saved);
+  let exiting = false;
   const location = {
     origin: base,
     host: "cpa.example:8317",
@@ -105,6 +106,7 @@ test("requests stop when the parent logs out and late responses cannot restore o
   };
   const frame = {
     parent,
+    frameElement: { closest: () => (exiting ? {} : null) },
     __CPA_USAGE__: {
       api: "/v0/management/plugins/client-usage",
       timezone: "UTC",
@@ -121,6 +123,7 @@ test("requests stop when the parent logs out and late responses cannot restore o
   });
   const {
     panelSessionKey,
+    hasExitingPanelSession,
     request,
     clearStatistics,
     fillMissingKeyNames,
@@ -159,6 +162,25 @@ test("requests stop when the parent logs out and late responses cannot restore o
   );
   assert.equal(calls, 1);
   storage = fixture(saved);
+  const navigating = request("synthetic-panel-key", "report");
+  parent.location.hash = "#/dashboard";
+  exiting = true;
+  assert.equal(panelSessionKey(), null);
+  assert.equal(hasExitingPanelSession("synthetic-panel-key"), true);
+  finish(new Response(JSON.stringify({ total: 800 }), { status: 200 }));
+  await assert.rejects(navigating, { name: "AbortError" });
+  await assert.rejects(request("synthetic-panel-key", "report"), {
+    name: "AbortError",
+  });
+  assert.equal(calls, 2);
+  storage = fixture(saved, "false");
+  assert.equal(hasExitingPanelSession("synthetic-panel-key"), false);
+  await assert.rejects(
+    request("synthetic-panel-key", "report"),
+    (e: Error) => e instanceof APIError && e.status === 401,
+  );
+  exiting = false;
+  storage = fixture(saved);
   parent.location.hash = "#/login";
   assert.equal(panelSessionKey(), null);
   parent.location.hash = "#/plugin-pages/client-usage/0";
@@ -168,5 +190,5 @@ test("requests stop when the parent logs out and late responses cannot restore o
     clearStatistics(),
     (e: Error) => e instanceof APIError && e.status === 403,
   );
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });

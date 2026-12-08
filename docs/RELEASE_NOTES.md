@@ -1,9 +1,11 @@
-## CPA Client Usage v0.1.26
+## CPA Client Usage v0.1.27
 
-- 加载时预留统计卡片和趋势图的位置。较慢的请求显示静态占位，等待数据时不再提前显示「暂无记录」。
-- 移除页底关于缺失或不完整 Token 计数、历史缓存归属的黄色提示。统计和 CSV 继续使用 CPA 上报的数据。
+- 修复切换筛选或离开用量统计页面时，总 Token 卡片精确值闪动的问题。
+- 每日汇总、质量诊断和客户端模型明细会保留已加载的结果，等新数据返回再更新。查询失败时保留上次结果并提供重试。
+- 稳定窄屏上的统计卡片、趋势图和标签栏布局。下拉菜单取消后重开时，会高亮当前选项。
 
 ## English
 
-- Reserve metric and trend chart space during loading and use quiet placeholders for slow responses. Show the empty state only after the report loads.
-- Remove footer warnings about missing token counts and uncertain cache attribution. Usage reports and CSV exports continue to use the values reported by CPA.
+- Keep the exact total on the Token card visible while filters update and while the outgoing dashboard fades.
+- Keep the daily summary, quality diagnostics, and client model breakdown visible while fetching new data. Failed requests retain the previous results and offer a retry.
+- Stabilize metric cards, trend charts, and tabs in narrow layouts. Reopening a dismissed dropdown highlights its current selection.

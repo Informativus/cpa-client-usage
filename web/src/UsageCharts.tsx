@@ -27,13 +27,14 @@ export function UsageTrend({
   const heading = useId();
   const chart = useRef<HTMLDivElement>(null);
   const [metric, setMetric] = useState<"Total" | "Calls" | "Failed">("Total");
-  const [active, setActive] = useState<number | null>(null);
+  const [activeDate, setActiveDate] = useState<string | null>(null);
   const peak = buckets.reduce(
     (best, bucket, i) =>
       bucket[metric] >= (buckets[best]?.[metric] ?? 0) ? i : best,
     0,
   );
-  const index = active !== null && active < buckets.length ? active : peak;
+  const activeIndex = buckets.findIndex((bucket) => bucket.at === activeDate);
+  const index = activeIndex >= 0 ? activeIndex : peak;
   const selected = buckets[index];
   const selectedTotalMissing =
     selected &&
@@ -82,7 +83,7 @@ export function UsageTrend({
               aria-pressed={metric === id}
               onClick={() => {
                 setMetric(id);
-                setActive(null);
+                setActiveDate(null);
               }}
             >
               {label}
@@ -111,7 +112,7 @@ export function UsageTrend({
               <small>{metric === "Total" ? "Token" : "条"}</small>
             </strong>
             <span>
-              {active === null && peakValue > 0 ? "峰值 · " : ""}
+              {activeIndex < 0 && peakValue > 0 ? "峰值 · " : ""}
               {fullDate(selected)}
             </span>
           </div>
@@ -120,14 +121,19 @@ export function UsageTrend({
             aria-label={hourly ? "每小时用量" : "每日用量"}
           >
             <div className="trend-axis" aria-hidden="true">
-              {[4, 3, 2, 1, 0].map((tick) => (
-                <span key={tick}>{format(step * tick)}</span>
-              ))}
+              {[4, 3, 2, 1, 0].map((tick) => {
+                const label = format(step * tick);
+                return (
+                  <span key={tick} title={label}>
+                    {label}
+                  </span>
+                );
+              })}
             </div>
             <div
               className="trend-plot"
               ref={chart}
-              onMouseLeave={() => setActive(null)}
+              onMouseLeave={() => setActiveDate(null)}
             >
               <div className="trend-grid" aria-hidden="true">
                 {[4, 3, 2, 1, 0].map((tick) => (
@@ -139,17 +145,17 @@ export function UsageTrend({
                   <button
                     type="button"
                     className={
-                      i === index && (active !== null || peakValue > 0)
+                      i === index && (activeIndex >= 0 || peakValue > 0)
                         ? "trend-cell selected"
                         : "trend-cell"
                     }
                     key={bucket.at}
                     tabIndex={i === index ? 0 : -1}
                     aria-label={`${fullDate(bucket)}，${allTotalsMissing(bucket.Calls, bucket.Total) ? "未上报总量" : number(bucket.Total) + " Token"}，${number(bucket.Calls)} 条记录，${number(bucket.Failed)} 条失败`}
-                    onMouseEnter={() => setActive(i)}
-                    onFocus={() => setActive(i)}
-                    onBlur={() => setActive(null)}
-                    onClick={() => setActive(i)}
+                    onMouseEnter={() => setActiveDate(bucket.at)}
+                    onFocus={() => setActiveDate(bucket.at)}
+                    onBlur={() => setActiveDate(null)}
+                    onClick={() => setActiveDate(bucket.at)}
                     onKeyDown={(event) => {
                       if (
                         event.key !== "ArrowLeft" &&
@@ -183,7 +189,12 @@ export function UsageTrend({
           </div>
         </>
       ) : (
-        <div className="chart-placeholder">暂无趋势数据</div>
+        <>
+          <div className="trend-readout" aria-hidden="true" />
+          <div className="trend-chart">
+            <div className="chart-placeholder">暂无趋势数据</div>
+          </div>
+        </>
       )}
     </section>
   );

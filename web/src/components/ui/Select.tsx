@@ -59,7 +59,7 @@ export function Select({
   const selectId = id ?? generatedId;
   const listboxId = `${selectId}-listbox`;
   const [open, setOpen] = useState(false);
-  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [highlightedValue, setHighlightedValue] = useState<string>();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -68,6 +68,11 @@ export function Select({
     null,
   );
   const isOpen = open && !disabled;
+  const dropdownVisible = isOpen && dropdownStyle !== null;
+  const openDropdown = useCallback(() => {
+    setHighlightedValue(undefined);
+    setOpen(true);
+  }, []);
 
   useEffect(() => {
     if (!open || disabled) return;
@@ -151,6 +156,9 @@ export function Select({
     () => options.findIndex((option) => option.value === value),
     [options, value],
   );
+  const highlightedIndex = options.findIndex(
+    (option) => option.value === highlightedValue,
+  );
   const resolvedHighlightedIndex =
     highlightedIndex >= 0
       ? highlightedIndex
@@ -169,7 +177,6 @@ export function Select({
       if (!nextOption) return;
       onChange(nextOption.value);
       setOpen(false);
-      setHighlightedIndex(nextIndex);
       triggerRef.current?.focus({ preventScroll: true });
     },
     [onChange, options],
@@ -181,9 +188,9 @@ export function Select({
       const nextIndex =
         (resolvedHighlightedIndex + direction + options.length) %
         options.length;
-      setHighlightedIndex(nextIndex);
+      setHighlightedValue(options[nextIndex].value);
     },
-    [options.length, resolvedHighlightedIndex],
+    [options, resolvedHighlightedIndex],
   );
 
   const handleKeyDown = useCallback(
@@ -194,7 +201,7 @@ export function Select({
         case "ArrowDown":
           event.preventDefault();
           if (!isOpen) {
-            setOpen(true);
+            openDropdown();
             return;
           }
           moveHighlight(1);
@@ -202,7 +209,7 @@ export function Select({
         case "ArrowUp":
           event.preventDefault();
           if (!isOpen) {
-            setOpen(true);
+            openDropdown();
             return;
           }
           moveHighlight(-1);
@@ -210,18 +217,18 @@ export function Select({
         case "Home":
           if (!isOpen || options.length === 0) return;
           event.preventDefault();
-          setHighlightedIndex(0);
+          setHighlightedValue(options[0].value);
           return;
         case "End":
           if (!isOpen || options.length === 0) return;
           event.preventDefault();
-          setHighlightedIndex(options.length - 1);
+          setHighlightedValue(options[options.length - 1].value);
           return;
         case "Enter":
         case " ": {
           event.preventDefault();
           if (!isOpen) {
-            setOpen(true);
+            openDropdown();
             return;
           }
           if (resolvedHighlightedIndex >= 0) {
@@ -248,18 +255,29 @@ export function Select({
       disabled,
       isOpen,
       moveHighlight,
-      options.length,
+      openDropdown,
+      options,
       resolvedHighlightedIndex,
     ],
   );
 
-  useEffect(() => {
-    if (!isOpen || resolvedHighlightedIndex < 0) return;
+  useLayoutEffect(() => {
+    const list = dropdownRef.current;
+    if (!dropdownVisible || !list || resolvedHighlightedIndex < 0) return;
     const highlightedOption = document.getElementById(
       `${selectId}-option-${resolvedHighlightedIndex}`,
     );
-    highlightedOption?.scrollIntoView({ block: "nearest" });
-  }, [isOpen, resolvedHighlightedIndex, selectId]);
+    if (!highlightedOption) return;
+    const { offsetTop, offsetHeight } = highlightedOption;
+    if (offsetTop < list.scrollTop) list.scrollTop = offsetTop;
+    else if (offsetTop + offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = offsetTop + offsetHeight - list.clientHeight;
+  }, [
+    dropdownVisible,
+    dropdownStyle?.maxHeight,
+    resolvedHighlightedIndex,
+    selectId,
+  ]);
 
   const dropdown =
     isOpen && dropdownStyle ? (
@@ -282,7 +300,7 @@ export function Select({
               role="option"
               aria-selected={active}
               className={`${styles.option} ${active ? styles.optionActive : ""} ${highlighted ? styles.optionHighlighted : ""}`.trim()}
-              onMouseEnter={() => setHighlightedIndex(index)}
+              onMouseMove={() => setHighlightedValue(opt.value)}
               onKeyDown={handleKeyDown}
               onClick={() => commitSelection(index)}
             >
@@ -304,7 +322,7 @@ export function Select({
           ref={triggerRef}
           type="button"
           className={`${styles.trigger} ${size === "sm" ? styles.triggerSm : ""}`.trim()}
-          onClick={disabled ? undefined : () => setOpen((prev) => !prev)}
+          onClick={() => (isOpen ? setOpen(false) : openDropdown())}
           onKeyDown={handleKeyDown}
           aria-haspopup="listbox"
           aria-expanded={isOpen}

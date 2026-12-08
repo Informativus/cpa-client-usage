@@ -4,6 +4,7 @@ import React, {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -16,6 +17,8 @@ import {
   fillMissingKeyNames,
   initBridge,
   hasBridge,
+  hasExitingPanelSession,
+  isPanelExiting,
   panelSessionKey,
   number,
   query,
@@ -333,8 +336,14 @@ function App() {
   const validDates = Boolean(
     filters.start && filters.end && filters.start <= filters.end,
   );
-  const events = eventResult?.query === filterQuery ? eventResult.data : null;
+  const events = eventResult?.data;
   const displayedPage = events ? Math.floor(events.offset / events.limit) : 0;
+  const staleEvents = !!eventResult && eventResult.query !== filterQuery;
+  const eventsPending =
+    validDates &&
+    (eventsLoading ||
+      (!eventsError && (!events || staleEvents || displayedPage !== page)));
+  const canPageEvents = validDates && !eventsPending && !staleEvents;
   const staleReport = Boolean(report && reportQuery !== filterQuery);
   const initialLoading = !report && (!connected || loading || !error);
   const logout = () => {
@@ -387,6 +396,7 @@ function App() {
       if (hasBridge()) return;
       const next = panelSessionKey();
       if (next === previous) return;
+      if (!next && previous && hasExitingPanelSession(previous)) return;
       previous = next;
       clearTimeout(retryTimer);
       pending?.abort();
@@ -606,9 +616,9 @@ function App() {
       controller.abort();
     };
   }, [connected, key, filterQuery, view, page, refresh, validDates]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (eventScroll.current) eventScroll.current.scrollTop = 0;
-  }, [filterQuery, displayedPage]);
+  }, [eventResult?.query, displayedPage]);
   function changeFilters(change: Partial<Filters>) {
     setFilters((current) => ({ ...current, ...change }));
     setPage(0);
@@ -621,9 +631,9 @@ function App() {
   async function clearHistory() {
     setBusy(true);
     setClearError("");
-    dataRevision.current++;
     try {
       const result = await clearStatistics();
+      dataRevision.current++;
       setReport(null);
       setReportQuery("");
       setEventResult(null);
@@ -653,6 +663,7 @@ function App() {
       showSuccess(message);
       if (reload) setRefresh((v) => v + 1);
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
       setError((e as Error).message);
       if (e instanceof APIError && e.status === 401) logout();
     } finally {
@@ -681,6 +692,16 @@ function App() {
   }
   const totals = report?.totals,
     options = report?.options;
+  const totalMissing = !!totals && allTotalsMissing(totals.calls, totals.total);
+  const totalFormatted = totals && !totalMissing ? tokens(totals.total) : "—";
+  const totalExact = totals ? number(totals.total) : "";
+  const totalCaption = initialLoading
+    ? ""
+    : totalMissing
+      ? "当前记录均未上报有效总量"
+      : totals && totalFormatted !== totalExact
+        ? totalExact + " Token"
+        : "CPA 上报总量";
   const groups =
     view === "events"
       ? []
@@ -706,14 +727,8 @@ function App() {
     filters.failure_bucket ||
     filters.kind !== "generate",
   );
-  // The host changes its URL before its outgoing iframe finishes fading.
-  // Session checks still discard data immediately. Keep the neutral loading
-  // layout for the remaining exit frames instead of flashing the login card.
-  if (
-    !connected &&
-    sessionMessage &&
-    !window.frameElement?.closest(".page-transition__layer--exit[inert]")
-  )
+  // If the session is lost during navigation, skip the login card on the outgoing iframe.
+  if (!connected && sessionMessage && !isPanelExiting())
     return (
       <main className="login-shell">
         <div className="login-card">
@@ -741,6 +756,25 @@ function App() {
     <main className="page">
       <header className="page-header">
         <h1>用量统计</h1>
+        {narrowed && (
+          <button
+            type="button"
+            className="clear"
+            onClick={() =>
+              changeFilters({
+                client: "",
+                provider: "",
+                model: "",
+                account: "",
+                status: "",
+                failure_bucket: "",
+                kind: "generate",
+              })
+            }
+          >
+            清除筛选
+          </button>
+        )}
       </header>
       <section className="filters-panel" aria-label="统计筛选">
         <div className="date-row">
@@ -773,26 +807,6 @@ function App() {
               setSearch("");
             }}
           />
-          {narrowed && (
-            <div className="filter-meta">
-              <button
-                className="clear"
-                onClick={() =>
-                  changeFilters({
-                    client: "",
-                    provider: "",
-                    model: "",
-                    account: "",
-                    status: "",
-                    failure_bucket: "",
-                    kind: "generate",
-                  })
-                }
-              >
-                清除筛选
-              </button>
-            </div>
-          )}
         </div>
         <div className="dimension-filters">
           {dimensionFilters.map(([field, dim]) => (
@@ -884,19 +898,7 @@ function App() {
           aria-busy={initialLoading || loading}
         >
           {[
-            [
-              "总 Token",
-              totals && !allTotalsMissing(totals.calls, totals.total)
-                ? tokens(totals.total)
-                : "—",
-              totals && allTotalsMissing(totals.calls, totals.total)
-                ? "当前记录均未上报有效总量"
-                : totals &&
-                    unit !== "full" &&
-                    tokens(totals.total) !== number(totals.total)
-                  ? number(totals.total) + " Token"
-                  : "CPA 上报总量",
-            ],
+            ["总 Token", totalFormatted, totalCaption],
             [
               "用量记录",
               totals ? number(totals.calls) : "—",
@@ -920,10 +922,15 @@ function App() {
                 : "—",
               "已上报耗时的记录",
             ],
-          ].map(([label, value, sub], i) => (
+          ].map(([label, value, sub]) => (
             <article className="kpi" key={label}>
               <div className="kpi-label">{label}</div>
-              <div className="kpi-value">
+              <div
+                className="kpi-value"
+                style={
+                  { "--kpi-value-characters": value.length } as CSSProperties
+                }
+              >
                 {initialLoading ? (
                   <div
                     className="loading-skeleton kpi-skeleton"
@@ -933,13 +940,7 @@ function App() {
                   value
                 )}
               </div>
-              <div className="kpi-sub">
-                {i === 0 && staleReport
-                  ? loading || !error
-                    ? "正在更新筛选结果…"
-                    : "上次统计结果"
-                  : sub}
-              </div>
+              <div className="kpi-sub">{sub}</div>
             </article>
           ))}
         </section>
@@ -953,15 +954,14 @@ function App() {
             groups={report?.providers ?? []}
             loading={initialLoading}
             total={totals?.total ?? 0}
-            unknownTotal={
-              !!totals && allTotalsMissing(totals.calls, totals.total)
-            }
+            unknownTotal={totalMissing}
             unit={unit}
-            selected={staleReport ? "" : filters.provider}
+            selected={filters.provider}
             onSelect={(id) => update("provider", id)}
           />
         </div>
         <UsageQuality
+          key={dataRevision.current}
           managementKey={key}
           search={filterQuery}
           refresh={refresh}
@@ -1054,7 +1054,7 @@ function App() {
             role="tabpanel"
             aria-labelledby={`usage-tab-${view}`}
             aria-busy={
-              initialLoading || (view === "events" ? eventsLoading : loading)
+              initialLoading || (view === "events" ? eventsPending : loading)
             }
           >
             {initialLoading ? (
@@ -1333,7 +1333,7 @@ function App() {
                   </>
                 ) : (
                   <div className="events-placeholder">
-                    {events && (
+                    {events && !eventsError && !staleEvents && (
                       <Empty
                         title="当前筛选下暂无记录"
                         text="试试其他日期或筛选条件。"
@@ -1344,17 +1344,17 @@ function App() {
                 <div className="pagination">
                   <span role="status">
                     {eventsError ? (
-                      eventsError
+                      eventsError + (events ? "。当前显示上次汇总。" : "")
+                    ) : !validDates ? (
+                      "请选择有效的日期范围"
                     ) : events ? (
                       <>
                         共 {number(events.total)} 行汇总 · 第{" "}
                         {displayedPage + 1} /{" "}
                         {Math.max(1, Math.ceil(events.total / events.limit))} 页
                       </>
-                    ) : validDates ? (
-                      "正在读取每日汇总…"
                     ) : (
-                      "请选择有效的日期范围"
+                      "正在读取每日汇总…"
                     )}
                   </span>
                   {eventsError && (
@@ -1365,14 +1365,14 @@ function App() {
                   {events && events.total > 0 && (
                     <>
                       <button
-                        disabled={eventsLoading || displayedPage === 0}
+                        disabled={!canPageEvents || displayedPage === 0}
                         onClick={() => setPage(displayedPage - 1)}
                       >
                         上一页
                       </button>
                       <button
                         disabled={
-                          eventsLoading ||
+                          !canPageEvents ||
                           events.offset + events.limit >= events.total
                         }
                         onClick={() => setPage(displayedPage + 1)}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { number, request } from "./api";
+import { APIError, number, request } from "./api";
 import { allTotalsMissing, formatTokens, type TokenUnit } from "./format";
 
 export const failureLabels = {
@@ -35,35 +35,54 @@ export function formatLatency(ms: number) {
 }
 
 function useSection<T>(key: string, path: string, refresh: number) {
-  const [result, setResult] = useState<
-    { key: string; path: string; data?: T; error?: string } | undefined
-  >();
+  const [result, setResult] = useState<{
+    key: string;
+    path: string;
+    refresh: number;
+    retry: number;
+    value?: { path: string; data: T };
+    error?: string;
+  }>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    const attempt = { key, path, refresh, retry };
     request<T>(key, path, "GET", undefined, controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setResult({ key, path, data });
+        if (!controller.signal.aborted)
+          setResult({ ...attempt, value: { path, data } });
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) {
-          setResult({
-            key,
-            path,
-            error: error instanceof Error ? error.message : "读取失败",
-          });
-        }
+        if (
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError")
+        )
+          return;
+        const unauthorized = error instanceof APIError && error.status === 401;
+        setResult((previous) => ({
+          ...attempt,
+          value:
+            !unauthorized && previous?.key === key
+              ? previous.value
+              : undefined,
+          error: error instanceof Error ? error.message : "读取失败",
+        }));
       },
     );
     return () => controller.abort();
   }, [key, path, refresh, retry]);
 
+  const previous = result?.key === key ? result : undefined;
+  const pending =
+    previous?.path !== path ||
+    previous.refresh !== refresh ||
+    previous.retry !== retry;
   return {
-    result: result?.key === key && result.path === path ? result : undefined,
-    retry: () => {
-      setResult(undefined);
-      setRetry((value) => value + 1);
-    },
+    data: previous?.value?.data,
+    stale: previous?.value?.path !== path,
+    pending,
+    error: pending ? undefined : previous?.error,
+    retry: () => setRetry((value) => value + 1),
   };
 }
 
@@ -97,13 +116,12 @@ function QualityDetail({
   refresh: number;
   onFailure: (bucket: FailureBucket) => void;
 }) {
-  const { result, retry } = useSection<Quality>(
+  const { data: quality, stale, pending, error, retry } = useSection<Quality>(
     managementKey,
     "report?" + search + "&section=quality",
     refresh,
   );
-  const quality = result?.data;
-  if (!quality) return <SectionMessage error={result?.error} retry={retry} />;
+  if (!quality) return <SectionMessage error={error} retry={retry} />;
 
   const failed = new Map(
     quality.failures.map((entry) => [entry.bucket, entry.calls]),
@@ -113,7 +131,7 @@ function QualityDetail({
     0,
   );
   return (
-    <div className="quality-content">
+    <div className="quality-content" aria-busy={pending}>
       <div>
         <h3>
           失败分布 <span>{number(totalFailures)} 条</span>
@@ -127,8 +145,11 @@ function QualityDetail({
                   key={bucket}
                   type="button"
                   disabled={!count}
+                  aria-disabled={stale || undefined}
                   title={count ? "查看此类失败的每日汇总" : undefined}
-                  onClick={() => onFailure(bucket)}
+                  onClick={() => {
+                    if (!stale) onFailure(bucket);
+                  }}
                 >
                   <span>{failureLabels[bucket]}</span>
                   <span className="insight-meter" aria-hidden="true">
@@ -141,6 +162,9 @@ function QualityDetail({
           </div>
         ) : (
           <p className="section-message">当前范围没有失败记录。</p>
+        )}
+        {error && (
+          <SectionMessage error={error + "。当前显示上次结果。"} retry={retry} />
         )}
       </div>
     </div>
@@ -189,14 +213,18 @@ export function ClientModels({
   unit: TokenUnit;
   onSelect: (model: ModelUsage) => void;
 }) {
-  const { result, retry } = useSection<ModelUsage[]>(
-    managementKey,
-    "report?" + search + "&section=client_models",
-    refresh,
-  );
-  const models = result?.data;
+  const { data: models, stale, pending, error, retry } =
+    useSection<ModelUsage[]>(
+      managementKey,
+      "report?" + search + "&section=client_models",
+      refresh,
+    );
   return (
-    <section className="client-models" aria-label="此 Key 的模型用量">
+    <section
+      className="client-models"
+      aria-label="此 Key 的模型用量"
+      aria-busy={pending}
+    >
       <h3>
         模型用量 <span>按 Token 排序 · 最多 5 项</span>
       </h3>
@@ -207,7 +235,10 @@ export function ClientModels({
               <button
                 key={JSON.stringify([model.provider, model.model])}
                 type="button"
-                onClick={() => onSelect(model)}
+                aria-disabled={stale || undefined}
+                onClick={() => {
+                  if (!stale) onSelect(model);
+                }}
                 title={`查看 ${model.model} 每日用量汇总`}
               >
                 <span className="client-model-name">
@@ -244,7 +275,10 @@ export function ClientModels({
           <p className="section-message">当前筛选下没有用量记录。</p>
         )
       ) : (
-        <SectionMessage error={result?.error} retry={retry} />
+        <SectionMessage error={error} retry={retry} />
+      )}
+      {models && error && (
+        <SectionMessage error={error + "。当前显示上次结果。"} retry={retry} />
       )}
     </section>
   );

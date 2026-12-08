@@ -91,8 +91,12 @@ declare global {
   }
 }
 export const boot = window.__CPA_USAGE__;
-// Only reuse an active, same-origin CPA parent; a direct resource URL has no session.
-function panelSession() {
+export function isPanelExiting(): boolean {
+  return !!window.frameElement?.closest(".page-transition__layer--exit[inert]");
+}
+
+// Require the usage route for requests. The exit check only compares the saved login.
+function panelSession(requireUsageRoute = true) {
   try {
     if (
       window.parent === window ||
@@ -100,6 +104,7 @@ function panelSession() {
     )
       return null;
     if (
+      requireUsageRoute &&
       !/^#\/plugin-pages\/client-usage\/\d+(?:[?]|$)/.test(
         window.parent.location.hash,
       )
@@ -122,13 +127,22 @@ function panelSession() {
 export function panelSessionKey(): string | null {
   return panelSession()?.key ?? null;
 }
+
+export function hasExitingPanelSession(key: string): boolean {
+  return isPanelExiting() && panelSession(false)?.key === key;
+}
+
 function requirePanelSession(key: string) {
   const session = panelSession();
-  if (!key || !session || session.key !== key)
+  if (!key || !session || session.key !== key) {
+    // The host changes routes while the outgoing iframe is still visible.
+    if (key && hasExitingPanelSession(key))
+      throw new DOMException("已离开用量统计页面", "AbortError");
     throw new APIError(
       "请返回 CPA 登录；同源自动连接需要在 CPA 登录时勾选记住密码",
       401,
     );
+  }
   return session;
 }
 export class APIError extends Error {
