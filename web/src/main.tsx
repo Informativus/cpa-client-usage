@@ -470,7 +470,9 @@ function App() {
           const width = window.parent.innerWidth;
           document.documentElement.style.setProperty(
             "--shell-page-top",
-            width <= 768 ? "96px" : "70px",
+            width <= 768
+              ? `calc(${window.parent.getComputedStyle(root).getPropertyValue("--header-height").trim() || "74px"} + 16px)`
+              : "70px",
           );
           document.documentElement.style.setProperty(
             "--shell-page-gutter",
@@ -482,7 +484,7 @@ function App() {
         const observer = new MutationObserver(sync);
         observer.observe(root, {
           attributes: true,
-          attributeFilter: ["data-theme"],
+          attributeFilter: ["data-theme", "style"],
         });
         return () => {
           observer.disconnect();
@@ -688,7 +690,14 @@ function App() {
     filters.failure_bucket ||
     filters.kind !== "generate",
   );
-  if (!connected && sessionMessage)
+  // The host changes its URL before its outgoing iframe finishes fading.
+  // Session checks still discard data immediately. Keep the neutral loading
+  // layout for the remaining exit frames instead of flashing the login card.
+  if (
+    !connected &&
+    sessionMessage &&
+    !window.frameElement?.closest(".page-transition__layer--exit[inert]")
+  )
     return (
       <main className="login-shell">
         <div className="login-card">
