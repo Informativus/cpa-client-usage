@@ -57,7 +57,7 @@ Same-origin saved login is required by the stock panel: unsaved and cross-origin
 
 Opening the dashboard with a saved same-origin CPA login imports missing client names from this browser’s remarks for the same connection. Existing names are preserved. Unnamed clients display their masked key. Use the manual sync action to apply changed panel names and refresh the full key list.
 
-Use the dashboard’s refresh button to update the report in place while keeping the current filters and tab.
+Use Refresh All in the CPA toolbar to reload the statistics.
 
 ## Accounting and storage
 
@@ -86,7 +86,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.24_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.25_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

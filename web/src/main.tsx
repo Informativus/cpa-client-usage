@@ -120,12 +120,6 @@ function UsageTabs({
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
-    refresh: (
-      <>
-        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-        <path d="M21 3v5h-5" />
-      </>
-    ),
     download: (
       <>
         <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4" />
@@ -747,19 +741,6 @@ function App() {
     <main className="page">
       <header className="page-header">
         <h1>用量统计</h1>
-        <button
-          type="button"
-          className="refresh-usage"
-          aria-label="刷新统计"
-          title="刷新统计"
-          aria-busy={loading}
-          disabled={!connected || !validDates}
-          onClick={() => {
-            if (!loading) setRefresh((value) => value + 1);
-          }}
-        >
-          <Icon name="refresh" size={16} />
-        </button>
       </header>
       <section className="filters-panel" aria-label="统计筛选">
         <div className="date-row">

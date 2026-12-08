@@ -2,7 +2,7 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.24`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.25`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -93,7 +93,7 @@ bun run verify
 
 补丁基线：`d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d`。其他版本先检查补丁，不能保证直接套用。
 
-统计页标题旁的「刷新统计」会在原地更新报表，保留当前筛选和标签。
+需要更新统计时，点击 CPA 顶栏的「刷新全部」。
 
 ## 统计口径
 
@@ -152,11 +152,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.24_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.25_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.24_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.25_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。
