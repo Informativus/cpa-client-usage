@@ -419,9 +419,12 @@ async function syncPanelKeys(
 }
 
 export async function downloadCSV(key: string, filters: Filters) {
-  let csv: string;
+  let blob: Blob;
   if (bridge) {
-    csv = await bridgeRequest<string>("export?" + query(filters));
+    const csv = await bridgeRequest<string>("export?" + query(filters));
+    blob = new Blob(["\uFEFF", csv.replace(/^\uFEFF/, "")], {
+      type: "text/csv;charset=utf-8",
+    });
   } else {
     requirePanelSession(key);
     const res = await fetch(boot.api + "/export?" + query(filters), {
@@ -436,11 +439,10 @@ export async function downloadCSV(key: string, filters: Filters) {
       } catch {}
       throw new APIError(message, res.status);
     }
-    csv = await res.text();
+    blob = await res.blob();
     requirePanelSession(key);
   }
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" }),
-    url = URL.createObjectURL(blob),
+  const url = URL.createObjectURL(blob),
     a = document.createElement("a");
   a.href = url;
   a.download = "client-usage-" + filters.start + "_" + filters.end + ".csv";

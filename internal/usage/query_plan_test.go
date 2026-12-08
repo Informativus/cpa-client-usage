@@ -15,6 +15,8 @@ func TestSelectiveModelsAndStablePagingUseIndexes(t *testing.T) {
 	}
 	defer s.Close()
 	for _, tc := range []struct{ query, index string }{
+		{"SELECT COUNT(*) FROM daily_usage e WHERE " + strings.ReplaceAll(accountFilter, "?", "'fixture'") + " AND e.at>=0 AND e.at<9999999999999", "daily_account_at"},
+		{"SELECT id FROM accounts WHERE COALESCE(canonical_id,id)='fixture'", "accounts_resolved"},
 		{"SELECT COUNT(*) FROM daily_usage e WHERE model='m' AND at>0 AND at<9999999999999", "daily_model_at"},
 		{"SELECT at FROM daily_usage e WHERE at>0 AND at<9999999999999 ORDER BY at DESC LIMIT 30", "PRIMARY KEY"},
 	} {

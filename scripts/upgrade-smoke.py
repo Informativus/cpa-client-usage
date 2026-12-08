@@ -51,18 +51,21 @@ def child(library, database, mode):
         'RequestedAt': '2026-12-06T01:00:00Z', 'Detail': {'InputTokens': 100, 'OutputTokens': 50, 'TotalTokens': 150}}
     if mode == 'seed':
         rpc('usage.handle', event)
+        rpc('usage.handle', {**event, 'AuthID':'', 'AuthIndex':'synthetic-index', 'RequestID':'upgrade-index-only'})
         manage('keys/sync', {'keys': [{'key': event['APIKey'], 'name': 'Preserved upgrade remark'}]})
     else:
         # Re-delivery during reload is not a new billable record.
         rpc('usage.handle', event)
     before = manage('report')
-    assert before['totals']['calls'] == 1 and before['totals']['total'] == 150, before['totals']
+    assert before['totals']['calls'] == 2 and before['totals']['total'] == 300, before['totals']
     assert before['clients'][0]['name'] == 'Preserved upgrade remark'
     if mode == 'verify':
-        fresh = {**event, 'RequestID': 'upgrade-new-execution'}
+        fresh = {**event, 'RequestID': 'upgrade-new-execution', 'AuthIndex':'synthetic-index'}
         rpc('usage.handle', fresh)
         after = manage('report')
-        assert after['totals']['calls'] == 2 and after['totals']['total'] == 300
+        assert after['totals']['calls'] == 3 and after['totals']['total'] == 450
+        assert len(after['accounts']) == 1 and after['accounts'][0]['total'] == 450
+        assert len(before['accounts']) == 2
         assert after['clients'][0]['id'] == before['clients'][0]['id']
     print(json.dumps({'client_id': before['clients'][0]['id'], 'total': before['totals']['total']}))
     plugin.shutdown()
@@ -79,4 +82,4 @@ else:
             raw = subprocess.check_output([sys.executable, __file__, '--child', lib, database, mode], text=True)
             results.append(json.loads(raw))
         assert results[0] == results[1], results
-    print('PASS: published native library -> new native library: all history, key identity and remark retained; replay deduplicated; new events counted')
+    print('PASS: published native library -> new native library: all history, key identity and remark retained; replay deduplicated; historical index-only and ID-based usage unified')

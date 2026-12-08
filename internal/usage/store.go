@@ -109,6 +109,10 @@ func open(path string, zone *time.Location) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err = s.prepareAccounts(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	readerURL := *u
 	readerQuery := readerURL.Query()
 	readerQuery.Set("mode", "ro")
@@ -266,15 +270,6 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	if provider == "" {
 		provider = "unknown"
 	}
-	auth := r.AuthID
-	if auth == "" {
-		auth = r.AuthIndex
-	}
-	account := s.fingerprint("account", provider, auth)
-	accountName := provider + " · " + account[:8]
-	if auth == "" {
-		accountName = "未归属账号"
-	}
 	model := clean(r.Model, 300)
 	if model == "" {
 		model = "unknown"
@@ -315,7 +310,7 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	if e != nil {
 		return false, e
 	}
-	_, e = tx.Exec("INSERT INTO accounts(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING", account, accountName)
+	account, e := s.observeAccount(tx, provider, r.AuthID, r.AuthIndex)
 	if e != nil {
 		return false, e
 	}
@@ -471,44 +466,9 @@ func (s *Store) Rename(id, name string) error {
 	return nil
 }
 
-func (s *Store) SyncAccounts(entries []AccountInput) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, a := range entries {
-		p := clean(a.Provider, 120)
-		if p == "" {
-			p = clean(a.Type, 120)
-		}
-		name := clean(a.Label, 80)
-		if name == "" {
-			name = clean(a.Email, 100)
-		}
-		if name == "" {
-			continue
-		}
-		for _, auth := range []string{a.ID, a.AuthIndex} {
-			// Records can be attributed by ID or by the host's stable fallback
-			// index. Never attach a named account to the unattributed bucket.
-			if auth == "" {
-				continue
-			}
-			id := s.fingerprint("account", p, auth)
-			if _, err = tx.Exec("UPDATE accounts SET name=? WHERE id=?", name, id); err != nil {
-				return err
-			}
-		}
-	}
-	return tx.Commit()
-}
-
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.21", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.22", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "ignored_before_clear_since_start": s.ignoredBeforeClear.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,
@@ -529,11 +489,15 @@ func (s *Store) Snapshot() (*ReadView, func(), error) {
 func where(f Filter) (string, []any) {
 	parts := []string{"e.at>=?", "e.at<?"}
 	args := []any{f.Start.UnixMilli(), f.End.UnixMilli()}
-	for _, p := range []struct{ column, value string }{{"client_id", f.Client}, {"provider", f.Provider}, {"model", f.Model}, {"account_id", f.Account}} {
+	for _, p := range []struct{ column, value string }{{"client_id", f.Client}, {"provider", f.Provider}, {"model", f.Model}} {
 		if p.value != "" {
 			parts = append(parts, "e."+p.column+"=?")
 			args = append(args, p.value)
 		}
+	}
+	if f.Account != "" {
+		parts = append(parts, accountFilter)
+		args = append(args, f.Account)
 	}
 	if f.Status != "" {
 		parts = append(parts, "e.failed=?")
@@ -580,26 +544,28 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 	column := ""
 	switch dimension {
 	case "clients":
-		column = "client_id"
+		column = "e.client_id"
 	case "providers":
-		column = "provider"
+		column = "e.provider"
 	case "models":
-		column = "model"
+		column = "e.model"
 	case "accounts":
-		column = "account_id"
+		column = "a.id"
 	default:
 		return nil, errors.New("invalid dimension")
 	}
 	w, a := where(f)
 	nameSQL := ""
+	source := s.source()
 	if dimension == "accounts" {
-		nameSQL = ",COALESCE((SELECT a.name FROM accounts a WHERE a.id=e.account_id),e.account_id)"
+		nameSQL = ",a.name"
+		source += accountJoin
 	}
 	last := "e.at"
 	if s.daily {
 		last = "e.last_at"
 	}
-	rows, err := s.db.Query("SELECT e."+column+",MAX("+last+"),"+s.aggregate()+nameSQL+" FROM "+s.source()+w+" GROUP BY e."+column+" ORDER BY SUM(e.total) DESC,e."+column, a...)
+	rows, err := s.db.Query("SELECT "+column+",MAX("+last+"),"+s.aggregate()+nameSQL+" FROM "+source+w+" GROUP BY "+column+" ORDER BY SUM(e.total) DESC,"+column, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -764,7 +730,7 @@ func (s *ReadView) Events(f Filter) ([]Event, int64, error) {
 		return nil, 0, err
 	}
 	args := append(append([]any{}, a...), f.Limit, f.Offset)
-	rows, err := s.db.Query(`SELECT e.id,e.at,e.client_id,c.name,c.masked,e.provider,e.model,e.alias,e.response_model,a.name,e.failed,e.status,e.generate,e.stream,e.latency_ms,e.ttft_ms,e.input,e.output,e.reasoning,e.cache_read,e.cache_write,e.total,e.missing_usage,`+incompleteUsageSQL+`,`+uncertainCacheReadSQL+` FROM events e JOIN clients c ON c.id=e.client_id JOIN accounts a ON a.id=e.account_id`+w+" ORDER BY e.at DESC,e.id DESC LIMIT ? OFFSET ?", args...)
+	rows, err := s.db.Query(`SELECT e.id,e.at,e.client_id,c.name,c.masked,e.provider,e.model,e.alias,e.response_model,a.name,e.failed,e.status,e.generate,e.stream,e.latency_ms,e.ttft_ms,e.input,e.output,e.reasoning,e.cache_read,e.cache_write,e.total,e.missing_usage,`+incompleteUsageSQL+`,`+uncertainCacheReadSQL+` FROM events e JOIN clients c ON c.id=e.client_id `+accountJoin+w+" ORDER BY e.at DESC,e.id DESC LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, 0, err
 	}

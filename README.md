@@ -61,6 +61,7 @@ Use the dashboard’s refresh button to update the report in place while keeping
 
 ## Accounting and storage
 
+- Account totals follow the provider-scoped credential ID and index pairs supplied by CPA callbacks or account sync. Sync can name accounts before the first call and reconcile historical buckets. Index-only usage stays separate if multiple credentials claim that index.
 - Counts represent deduplicated **usage records**, including retries, account switches, and additional-model billing records. They are not exact client or upstream request counts. Rates and latency summaries use the same record unit.
 - The default view shows generation records. The non-generation filter uses CPA’s callback flag and may include counts and credential failures. Count-only endpoints appear only when CPA publishes a usage record.
 - Total tokens use CPA's reported total. Cache and reasoning counters can overlap with input or output counters.
@@ -85,7 +86,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.21_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.22_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

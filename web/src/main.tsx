@@ -198,6 +198,64 @@ function formatLocalTime(value: string, timeZone: string) {
   return new Date(value).toLocaleString("zh-CN", { timeZone, hour12: false });
 }
 
+const dimensionFilters = [
+  ["client", "clients"],
+  ["provider", "providers"],
+  ["model", "models"],
+  ["account", "accounts"],
+] as const;
+
+function DimensionFilter({
+  dimension,
+  value,
+  groups,
+  onChange,
+}: {
+  dimension: Dimension;
+  value: string;
+  groups?: Group[];
+  onChange: (value: string) => void;
+}) {
+  const options = (groups ?? []).map((group) => ({
+    value: group.id,
+    label:
+      dimension === "clients" &&
+      group.masked &&
+      keyLabel(group.name, group.masked) !== group.masked
+        ? group.name + " · " + group.masked
+        : dimension === "clients"
+          ? keyLabel(group.name, group.masked)
+          : group.name,
+  }));
+  const label = options.find((option) => option.value === value)?.label;
+  const [lastSelection, setLastSelection] = useState<{
+    value: string;
+    label: string;
+  }>();
+  // Date and kind filters can remove the selected item from the available choices.
+  useEffect(() => {
+    if (label !== undefined) setLastSelection({ value, label });
+    else if (!value) setLastSelection(undefined);
+  }, [value, label]);
+  if (value && label === undefined) {
+    options.unshift({
+      value,
+      label: lastSelection?.value === value ? lastSelection.label : value,
+    });
+  }
+  return (
+    <div className="filter-field">
+      <span>{names[dimension]}</span>
+      <Select
+        ariaLabel={names[dimension]}
+        value={value}
+        onChange={onChange}
+        options={[{ value: "", label: "全部" + names[dimension] }, ...options]}
+      />
+    </div>
+  );
+}
+
 function App() {
   document.body.dataset.embedded = window.parent !== window ? "true" : "false";
   const timezone = boot.timezone || "Asia/Shanghai",
@@ -216,7 +274,9 @@ function App() {
   });
   const [key, setKey] = useState(""),
     [connected, setConnected] = useState(false),
-    [sessionMessage, setSessionMessage] = useState("");
+    [sessionMessage, setSessionMessage] = useState(""),
+    [canRetrySession, setCanRetrySession] = useState(false),
+    [sessionAttempt, setSessionAttempt] = useState(0);
   const [report, setReport] = useState<Report | null>(null),
     [reportQuery, setReportQuery] = useState(""),
     [eventResult, setEventResult] = useState<{
@@ -263,7 +323,17 @@ function App() {
   const initialLoading = !report && (!connected || loading || !error);
   const logout = () => {
     dataRevision.current++;
+    setCanRetrySession(false);
     setClearOpen(false);
+    setSearch("");
+    setFilters((current) => ({
+      ...current,
+      client: "",
+      provider: "",
+      model: "",
+      account: "",
+    }));
+    setPage(0);
     setKey("");
     setConnected(false);
     setReport(null);
@@ -296,11 +366,13 @@ function App() {
   useEffect(() => {
     let previous: string | null | undefined;
     let pending: AbortController | undefined;
+    let retryTimer: ReturnType<typeof setTimeout>;
     const sync = () => {
       if (hasBridge()) return;
       const next = panelSessionKey();
       if (next === previous) return;
       previous = next;
+      clearTimeout(retryTimer);
       pending?.abort();
       logout();
       if (!next) {
@@ -312,22 +384,53 @@ function App() {
       const controller = new AbortController();
       pending = controller;
       setSessionMessage("");
-      request<Health>(next, "health", "GET", undefined, controller.signal).then(
-        (value) => {
+      async function verify(savedKey: string, attempt: number) {
+        if (
+          controller.signal.aborted ||
+          hasBridge() ||
+          panelSessionKey() !== savedKey
+        )
+          return;
+        try {
+          const value = await request<Health>(
+            savedKey,
+            "health",
+            "GET",
+            undefined,
+            controller.signal,
+          );
           if (controller.signal.aborted || hasBridge()) return;
-          setKey(next);
+          setKey(savedKey);
           setHealth(value);
           setConnected(true);
-        },
-        (error: unknown) => {
-          if (controller.signal.aborted || hasBridge()) return;
-          setSessionMessage(
-            error instanceof Error
-              ? error.message
-              : "无法连接 CPA，请重新登录后刷新",
+          setCanRetrySession(false);
+          setSessionMessage("");
+        } catch (error) {
+          if (
+            controller.signal.aborted ||
+            hasBridge() ||
+            panelSessionKey() !== savedKey
+          )
+            return;
+          const transient =
+            !(error instanceof APIError) ||
+            error.status >= 500 ||
+            error.status === 408;
+          setCanRetrySession(
+            transient || (error instanceof APIError && error.status === 429),
           );
-        },
-      );
+          setSessionMessage(
+            error instanceof Error ? error.message : "无法连接 CPA",
+          );
+          if (transient && attempt < 3) {
+            retryTimer = setTimeout(
+              () => void verify(savedKey, attempt + 1),
+              2000 * 2 ** attempt,
+            );
+          }
+        }
+      }
+      void verify(next, 0);
     };
     sync();
     window.addEventListener("storage", sync);
@@ -335,9 +438,10 @@ function App() {
     return () => {
       pending?.abort();
       clearInterval(timer);
+      clearTimeout(retryTimer);
       window.removeEventListener("storage", sync);
     };
-  }, []);
+  }, [sessionAttempt]);
   useEffect(() => {
     if (!connected) return;
     const savedKey = panelSessionKey();
@@ -463,7 +567,12 @@ function App() {
       controller.signal,
     )
       .then((v) => {
-        if (current()) setEventResult({ query: filterQuery, data: v });
+        if (!current()) return;
+        if (page > 0 && v.offset >= v.total) {
+          setPage(Math.max(0, Math.ceil(v.total / v.limit) - 1));
+          return;
+        }
+        setEventResult({ query: filterQuery, data: v });
       })
       .catch((e) => {
         if (current() && e.name !== "AbortError") {
@@ -588,6 +697,15 @@ function App() {
           </div>
           <h1>用量统计</h1>
           <p role="status">{sessionMessage}</p>
+          {canRetrySession && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setSessionAttempt((n) => n + 1)}
+            >
+              重新连接
+            </button>
+          )}
           <p className="fineprint">
             使用 CPA 官方登录，无需设置或输入插件密码。
           </p>
@@ -665,34 +783,14 @@ function App() {
           )}
         </div>
         <div className="dimension-filters">
-          {(
-            [
-              ["client", "clients"],
-              ["provider", "providers"],
-              ["model", "models"],
-              ["account", "accounts"],
-            ] as const
-          ).map(([field, dim]) => (
-            <div className="filter-field" key={field}>
-              <span>{names[dim]}</span>
-              <Select
-                ariaLabel={names[dim]}
-                value={filters[field]}
-                onChange={(value) => update(field, value)}
-                options={[
-                  { value: "", label: "全部" + names[dim] },
-                  ...(options?.[dim] || []).map((g) => ({
-                    value: g.id,
-                    label:
-                      dim === "clients" && g.masked
-                        ? keyLabel(g.name, g.masked) === g.masked
-                          ? g.masked
-                          : g.name + " · " + g.masked
-                        : g.name,
-                  })),
-                ]}
-              />
-            </div>
+          {dimensionFilters.map(([field, dim]) => (
+            <DimensionFilter
+              key={field}
+              dimension={dim}
+              value={filters[field]}
+              groups={options?.[dim]}
+              onChange={(value) => update(field, value)}
+            />
           ))}
           <div className="filter-field">
             <span>记录结果</span>

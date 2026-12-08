@@ -250,15 +250,15 @@ type DailyRow struct {
 
 func (s *ReadView) DailyRows(f Filter) ([]DailyRow, int64, error) {
 	w, args := where(f)
-	const group = " GROUP BY e.at,e.client_id,e.provider,e.model,e.account_id"
+	const group = " GROUP BY e.at,e.client_id,e.provider,e.model,a.id"
 	var total int64
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM (SELECT 1 FROM daily_usage e"+w+group+")", args...).Scan(&total); err != nil {
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM (SELECT 1 FROM daily_usage e"+accountJoin+w+group+")", args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	args = append(args, f.Limit, f.Offset)
 	rows, err := s.db.Query(`SELECT e.at,COALESCE(NULLIF(c.name,''),'未命名 Key'),c.masked,e.provider,e.model,a.name,`+
-		dailyAggregate+` FROM daily_usage e JOIN clients c ON c.id=e.client_id JOIN accounts a ON a.id=e.account_id`+w+group+
-		" ORDER BY e.at DESC,e.client_id,e.provider,e.model,e.account_id LIMIT ? OFFSET ?", args...)
+		dailyAggregate+` FROM daily_usage e JOIN clients c ON c.id=e.client_id`+accountJoin+w+group+
+		" ORDER BY e.at DESC,e.client_id,e.provider,e.model,a.id LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, 0, err
 	}
