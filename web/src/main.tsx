@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   APIError,
@@ -109,6 +115,12 @@ function UsageTabs({
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    refresh: (
+      <>
+        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+      </>
+    ),
     download: (
       <>
         <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4" />
@@ -199,7 +211,7 @@ function App() {
   });
   const [key, setKey] = useState(""),
     [connected, setConnected] = useState(false),
-    [sessionMessage, setSessionMessage] = useState("正在连接 CPA 当前登录…");
+    [sessionMessage, setSessionMessage] = useState("");
   const [report, setReport] = useState<Report | null>(null),
     [reportQuery, setReportQuery] = useState(""),
     [eventResult, setEventResult] = useState<{
@@ -243,6 +255,7 @@ function App() {
   const events = eventResult?.query === filterQuery ? eventResult.data : null;
   const displayedPage = events ? Math.floor(events.offset / events.limit) : 0;
   const staleReport = Boolean(report && reportQuery !== filterQuery);
+  const initialLoading = !report && (!connected || loading || !error);
   const logout = () => {
     dataRevision.current++;
     setClearOpen(false);
@@ -293,7 +306,7 @@ function App() {
       }
       const controller = new AbortController();
       pending = controller;
-      setSessionMessage("正在验证 CPA 当前登录…");
+      setSessionMessage("");
       request<Health>(next, "health", "GET", undefined, controller.signal).then(
         (value) => {
           if (controller.signal.aborted || hasBridge()) return;
@@ -337,7 +350,7 @@ function App() {
     );
     return () => controller.abort();
   }, [connected, key]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       if (window.parent !== window) {
         const root = window.parent.document.documentElement;
@@ -561,7 +574,7 @@ function App() {
     filters.failure_bucket ||
     filters.kind !== "generate",
   );
-  if (!connected)
+  if (!connected && sessionMessage)
     return (
       <main className="login-shell">
         <div className="login-card">
@@ -580,6 +593,19 @@ function App() {
     <main className="page">
       <header className="page-header">
         <h1>用量统计</h1>
+        <button
+          type="button"
+          className="refresh-usage"
+          aria-label="刷新统计"
+          title="刷新统计"
+          aria-busy={loading}
+          disabled={!connected || !validDates}
+          onClick={() => {
+            if (!loading) setRefresh((value) => value + 1);
+          }}
+        >
+          <Icon name="refresh" size={16} />
+        </button>
       </header>
       <section className="filters-panel" aria-label="统计筛选">
         <div className="date-row">
@@ -737,7 +763,11 @@ function App() {
             ]}
           />
         </div>
-        <section className="kpis" aria-label="用量概览" aria-busy={loading}>
+        <section
+          className="kpis"
+          aria-label="用量概览"
+          aria-busy={initialLoading || loading}
+        >
           {[
             [
               "总 Token",
@@ -773,7 +803,16 @@ function App() {
           ].map(([label, value, sub], i) => (
             <article className="kpi" key={label}>
               <div className="kpi-label">{label}</div>
-              <div className="kpi-value">{value}</div>
+              <div className="kpi-value">
+                {initialLoading ? (
+                  <div
+                    className="loading-skeleton kpi-skeleton"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  value
+                )}
+              </div>
               <div className="kpi-sub">
                 {i === 0 && staleReport
                   ? loading || !error
@@ -785,9 +824,14 @@ function App() {
           ))}
         </section>
         <div className="chart-row">
-          <UsageTrend buckets={report?.trend ?? []} unit={unit} />
+          <UsageTrend
+            buckets={report?.trend ?? []}
+            unit={unit}
+            loading={initialLoading}
+          />
           <ProviderShare
             groups={report?.providers ?? []}
+            loading={initialLoading}
             total={totals?.total ?? 0}
             unit={unit}
             selected={staleReport ? "" : filters.provider}
@@ -798,7 +842,7 @@ function App() {
           managementKey={key}
           search={filterQuery}
           refresh={refresh}
-          validDates={validDates}
+          validDates={connected && validDates}
           onFailure={(failure_bucket) =>
             showFilteredEvents({ status: "failed", failure_bucket })
           }
@@ -822,7 +866,7 @@ function App() {
                     type="button"
                     aria-label="同步 Key 和备注"
                     title="同步 Key 和备注"
-                    disabled={busy}
+                    disabled={busy || !connected}
                     onClick={() =>
                       action(() => syncKeys(key), "客户端 Key 和备注已同步")
                     }
@@ -836,7 +880,7 @@ function App() {
                     type="button"
                     aria-label="同步账号名"
                     title="同步账号名"
-                    disabled={busy}
+                    disabled={busy || !connected}
                     onClick={() =>
                       action(
                         () => request(key, "accounts/sync", "POST"),
@@ -869,7 +913,7 @@ function App() {
                 <button
                   type="button"
                   className="clear-history"
-                  disabled={busy || loading}
+                  disabled={busy || loading || !connected}
                   onClick={() => {
                     setClearError("");
                     setClearOpen(true);
@@ -886,9 +930,25 @@ function App() {
             id="usage-active-panel"
             role="tabpanel"
             aria-labelledby={`usage-tab-${view}`}
-            aria-busy={view === "events" ? eventsLoading : loading}
+            aria-busy={
+              initialLoading || (view === "events" ? eventsLoading : loading)
+            }
           >
-            {view !== "events" ? (
+            {initialLoading ? (
+              <div
+                className="rank-skeletons"
+                role="status"
+                aria-label="正在加载统计"
+              >
+                {[0, 1, 2].map((row) => (
+                  <div
+                    key={row}
+                    className="loading-skeleton"
+                    aria-hidden="true"
+                  />
+                ))}
+              </div>
+            ) : view !== "events" ? (
               <>
                 <div className="table-toolbar">
                   <span>
@@ -1153,14 +1213,14 @@ function App() {
                   <span role="status">
                     {eventsError ? (
                       eventsError
-                    ) : eventsLoading || (!events && validDates) ? (
-                      "正在读取每日汇总…"
                     ) : events ? (
                       <>
                         共 {number(events.total)} 行汇总 · 第{" "}
                         {displayedPage + 1} /{" "}
                         {Math.max(1, Math.ceil(events.total / events.limit))} 页
                       </>
+                    ) : validDates ? (
+                      "正在读取每日汇总…"
                     ) : (
                       "请选择有效的日期范围"
                     )}

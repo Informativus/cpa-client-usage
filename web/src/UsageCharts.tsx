@@ -13,7 +13,9 @@ const providerNames: Record<string, string> = {
 export function UsageTrend({
   buckets,
   unit,
+  loading,
 }: {
+  loading: boolean;
   buckets: Bucket[];
   unit: TokenUnit;
 }) {
@@ -79,7 +81,9 @@ export function UsageTrend({
           ))}
         </div>
       </div>
-      {selected ? (
+      {loading ? (
+        <div className="loading-skeleton trend-skeleton" aria-hidden="true" />
+      ) : selected ? (
         <>
           <div className="trend-readout">
             <strong title={number(selected[metric])}>
@@ -185,7 +189,9 @@ export function ProviderShare({
   unit,
   selected,
   onSelect,
+  loading,
 }: {
+  loading: boolean;
   groups: Group[];
   total: number;
   unit: TokenUnit;
@@ -216,19 +222,24 @@ export function ProviderShare({
         <span className="chart-caption">按总 Token</span>
       </div>
       <div
-        className="share-ring"
+        className={loading ? "share-ring loading-skeleton" : "share-ring"}
+        aria-hidden={loading || undefined}
         style={
           slices.length
             ? { background: `conic-gradient(${slices.join(",")})` }
             : undefined
         }
       >
-        <div>
-          <strong title={number(total)}>{formatTokens(total, unit)}</strong>
-          <span>总 Token</span>
-        </div>
+        {!loading && (
+          <div>
+            <strong title={number(total)}>{formatTokens(total, unit)}</strong>
+            <span>总 Token</span>
+          </div>
+        )}
       </div>
-      {entries.length ? (
+      {loading ? (
+        <div className="loading-skeleton share-skeleton" aria-hidden="true" />
+      ) : entries.length ? (
         <div className="share-list">
           {entries.map(({ group, color, share }) => (
             <button

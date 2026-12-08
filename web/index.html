@@ -1,1 +1,31 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>用量统计 · CPAMC</title></head><body><div id="root"></div><script>window.__CPA_USAGE__=__CPA_BOOT__;</script><script type="module" src="/src/main.tsx"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>用量统计 · CPAMC</title>
+    <script>
+      window.__CPA_USAGE__ = __CPA_BOOT__;
+      const root = document.documentElement;
+      try {
+        root.dataset.theme = window.parent !== window
+          ? window.parent.document.documentElement.dataset.theme || "light"
+          : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      } catch {
+        root.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+    </script>
+    <style>
+      html { background-color: #efece5; color-scheme: light; }
+      html[data-theme="white"] { background-color: #ffffff; }
+      html[data-theme="dark"] { background-color: #151412; color-scheme: dark; }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) { background-color: #151412; color-scheme: dark; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
