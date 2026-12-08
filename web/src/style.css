@@ -137,36 +137,31 @@ small {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* CPAMC Skeleton surface and shimmer. */
+/* Reserve the final layout immediately. Fast responses skip the placeholder flash. */
 .loading-skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--bg-tertiary) 0%,
-    var(--bg-hover) 50%,
-    var(--bg-tertiary) 100%
-  );
-  background-size: 200% 100%;
-  animation: usage-shimmer 1.5s ease-in-out infinite;
+  background: var(--bg-tertiary);
   border-radius: var(--radius-md);
+  animation: usage-placeholder-in 140ms ease-out 160ms backwards;
 }
-@keyframes usage-shimmer {
+@keyframes usage-placeholder-in {
   from {
-    background-position: 200% 0;
+    opacity: 0;
   }
   to {
-    background-position: -200% 0;
+    opacity: 1;
   }
 }
 .kpi-skeleton {
   inline-size: min(96px, 100%);
   block-size: 1.1em;
 }
-.trend-skeleton {
-  block-size: 186px;
-  margin-block: 54px 6px;
+.trend-readout .loading-skeleton {
+  inline-size: 7em;
+  block-size: 1lh;
+  font-size: 22px;
 }
-.share-ring.loading-skeleton {
-  border-radius: 50%;
+.trend-chart .loading-skeleton {
+  grid-column: 1 / -1;
 }
 .share-skeleton {
   inline-size: 65%;
@@ -287,6 +282,7 @@ small {
   overflow-wrap: anywhere;
 }
 .kpi-sub {
+  min-block-size: 1lh;
   font-size: 12px;
   color: var(--text-tertiary);
 }
@@ -884,9 +880,6 @@ td small {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.reading-note .missing-usage-note {
-  color: var(--warning-color);
-}
 .error-banner {
   display: flex;
   align-items: center;
@@ -1061,6 +1054,7 @@ td small {
     font-size: 23px;
   }
   .kpi-sub {
+    min-block-size: 1lh;
     font-size: 12px;
   }
   .trend-panel,

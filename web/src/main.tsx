@@ -907,7 +907,11 @@ function App() {
               totals
                 ? formatPercent(totals.calls - totals.failures, totals.calls)
                 : "—",
-              totals?.calls ? number(totals.failures) + " 条失败" : "暂无记录",
+              totals?.calls
+                ? number(totals.failures) + " 条失败"
+                : initialLoading
+                  ? ""
+                  : "暂无记录",
             ],
             [
               "平均耗时",
@@ -1393,26 +1397,6 @@ function App() {
           Key、提供商、模型及账号保存汇总。仅统计本插件启用后在当前 CPA
           成功入库的用量，不代表账号全部消耗或剩余额度。
         </p>
-        {totals && totals.missing_usage > 0 && (
-          <p className="missing-usage-note">
-            有 {number(totals.missing_usage)} 条记录未返回可用 Token
-            计数，实际消耗未知。
-          </p>
-        )}
-        {totals && totals.incomplete_usage > 0 && (
-          <p className="missing-usage-note">
-            有 {number(totals.incomplete_usage)}{" "}
-            条记录仅上报分项、未上报有效总量， 当前 Token
-            总量可能不完整，不自动估算。
-          </p>
-        )}
-        {totals && totals.uncertain_cache_read > 0 && (
-          <p className="missing-usage-note">
-            有 {number(totals.uncertain_cache_read)}{" "}
-            条历史或兼容记录的缓存读取待核对，
-            无法从已存分项确认读取与创建的归属。汇总沿用宿主上报的总 Token。
-          </p>
-        )}
         {filters.kind !== "generate" && (
           <p>
             非生成记录按 CPA 上报收录，可能包含计数或凭证异常。CPA

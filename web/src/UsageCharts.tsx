@@ -91,7 +91,14 @@ export function UsageTrend({
         </div>
       </div>
       {loading ? (
-        <div className="loading-skeleton trend-skeleton" aria-hidden="true" />
+        <>
+          <div className="trend-readout" aria-hidden="true">
+            <span className="loading-skeleton" />
+          </div>
+          <div className="trend-chart" aria-hidden="true">
+            <span className="loading-skeleton" />
+          </div>
+        </>
       ) : selected ? (
         <>
           <div className="trend-readout">
@@ -237,7 +244,7 @@ export function ProviderShare({
         <span className="chart-caption">按总 Token</span>
       </div>
       <div
-        className={loading ? "share-ring loading-skeleton" : "share-ring"}
+        className="share-ring"
         aria-hidden={loading || undefined}
         style={
           slices.length
@@ -245,7 +252,9 @@ export function ProviderShare({
             : undefined
         }
       >
-        {!loading && (
+        {loading ? (
+          <div />
+        ) : (
           <div>
             <strong title={unknownTotal ? "未上报总量" : number(total)}>
               {unknownTotal ? "—" : formatTokens(total, unit)}

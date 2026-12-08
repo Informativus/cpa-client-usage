@@ -2,7 +2,7 @@
 
 # CPA Client Usage
 
-适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.25`。
+适配 CLIProxyAPI / CPAMC 的客户端 Key 用量统计插件，版本 `0.1.26`。
 
 插件在 CPA 进程内运行，用量保存到本地 SQLite。页面内置在动态库中，从管理面板侧栏的“用量统计”打开，不需要另开 Node/Python 服务。
 
@@ -100,7 +100,7 @@ bun run verify
 - **用量记录数**：短期使用官方执行 ID 的摘要去重；重试、切换账号、图片工具附加模型用量均可产生多条。不是精确的客户端 HTTP 请求数或独立上游请求数。成功率和平均耗时也按这些用量记录计算。
 - **记录类型**：默认查看生成记录。「非生成记录」对应 CPA 用量回调中的非生成标记，可能包含计数或凭证异常。计数端点只有在 CPA 发送用量回调时才会计入。
 - **Token 总量**：使用 CPA 的 `TotalTokens`，不把推理、缓存再次相加。Gemini 与 Codex 的分类包含关系不相同。
-- **缺失用量**：未返回可用计数的记录保留在记录数/失败数中，并单独提示；不能据此判断它没有真实消耗。仅有分项、总量为零的记录另标记为“总量缺失”，保留原始分项，不猜测总量。
+- **缺失用量**：未返回可用计数的记录保留在记录数/失败数中，CSV 保留缺失数量；不能据此判断它没有真实消耗。仅有分项、总量为零的记录另标记为“总量缺失”，保留原始分项，不猜测总量。
 - **缓存读取**：官方明确上报的零值保持为零，只有字段缺失时才兼容旧 CachedTokens。旧库或兼容事件中读取/创建归属无法确认的记录标记为“待核对”，原值在 API/CSV 保留；不影响 CPA 已上报总 Token。
 - **耗时**：平均耗时只统计大于零的已上报耗时，全部未上报时显示未知。零值和缺失值在旧数据中无法区分。
 - **账号归属**：同一提供商的回调或账号列表明确给出 AuthID 和 AuthIndex 的对应关系后，按同一账号展示已有汇总。多个账号共用索引时，仅有索引的记录单独显示。只有旧摘要时无法从名称推断归属，可点“同步账号名”读取宿主提供的对应关系和账号标签/邮箱。首次调用前也可以同步名称。
@@ -152,11 +152,11 @@ make verify
 make package
 ```
 
-macOS 发布包位于 `dist/client-usage_0.1.25_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
+macOS 发布包位于 `dist/client-usage_0.1.26_darwin_arm64.zip`。Linux 使用 Debian 12 容器构建，插件动态库的 CPU 和 C 运行库必须与宿主匹配。
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.25_linux_arm64.zip --platform linux/arm64
+python3 scripts/container-smoke.py dist/client-usage_0.1.26_linux_arm64.zip --platform linux/arm64
 ```
 
 在 amd64 Linux 上将文件名和 `--platform` 中的 `arm64` 改为 `amd64`。该测试使用官方 CPA 镜像和本地模拟上游。
