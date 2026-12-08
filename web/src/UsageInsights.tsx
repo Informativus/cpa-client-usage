@@ -214,13 +214,6 @@ export function ClientModels({
                   <strong>{model.model}</strong>
                   <small>{model.provider}</small>
                 </span>
-                <span className="insight-meter" aria-hidden="true">
-                  <i
-                    style={{
-                      width: `${total ? Math.min((model.total / total) * 100, 100) : 0}%`,
-                    }}
-                  />
-                </span>
                 <span className="client-model-number">
                   <strong
                     title={
@@ -233,7 +226,16 @@ export function ClientModels({
                       ? "—"
                       : formatTokens(model.total, unit)}
                   </strong>
-                  <small>{number(model.calls)} 条</small>
+                  <span className="insight-meter" aria-hidden="true">
+                    <i
+                      style={{
+                        width: `${total ? Math.min((model.total / total) * 100, 100) : 0}%`,
+                      }}
+                    />
+                  </span>
+                </span>
+                <span className="client-model-calls">
+                  {number(model.calls)} 条
                 </span>
               </button>
             ))}

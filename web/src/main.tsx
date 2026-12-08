@@ -205,6 +205,28 @@ const dimensionFilters = [
   ["account", "accounts"],
 ] as const;
 
+function DetailMetrics({
+  title,
+  items,
+}: {
+  title: string;
+  items: [string, string][];
+}) {
+  return (
+    <section>
+      <h3>{title}</h3>
+      <dl>
+        {items.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function DimensionFilter({
   dimension,
   value,
@@ -1089,7 +1111,7 @@ function App() {
                       <span>#</span>
                       <span>{names[view]}</span>
                       <span>总 Token</span>
-                      <span>记录 / 失败</span>
+                      <span>记录数</span>
                       <span />
                     </div>
                     {groups.map(({ group: g, rank }) => {
@@ -1142,11 +1164,6 @@ function App() {
                             </span>
                             <span className="rank-calls">
                               {number(g.calls)} 条
-                              {g.failures > 0 && (
-                                <small className="bad">
-                                  {number(g.failures)} 条失败
-                                </small>
-                              )}
                             </span>
                             <span className="rank-chevron">
                               <Icon name="arrow" size={15} />
@@ -1157,46 +1174,50 @@ function App() {
                             id={detailID}
                             hidden={!open}
                           >
-                            <dl>
-                              {[
-                                ["输入", tokens(g.input)],
-                                ["输出", tokens(g.output)],
-                                ["推理", tokens(g.reasoning)],
-                                [
-                                  "缓存读取",
-                                  g.uncertain_cache_read > 0
-                                    ? "待核对"
-                                    : tokens(g.cache_read),
-                                ],
-                                ["缓存创建", tokens(g.cache_write)],
-                                [
-                                  "平均耗时",
-                                  g.avg_latency_ms != null
-                                    ? formatLatency(g.avg_latency_ms)
-                                    : "—",
-                                ],
-                                [
-                                  "流式平均首字延迟",
-                                  g.avg_ttft_ms === null
-                                    ? "—"
-                                    : formatLatency(g.avg_ttft_ms),
-                                ],
-                                [
-                                  "最近记录",
-                                  g.last_used
-                                    ? formatLocalTime(
-                                        g.last_used,
-                                        filters.timezone,
-                                      )
-                                    : "—",
-                                ],
-                              ].map(([label, value]) => (
-                                <div key={label}>
-                                  <dt>{label}</dt>
-                                  <dd>{value}</dd>
-                                </div>
-                              ))}
-                            </dl>
+                            <div className="detail-metrics">
+                              <DetailMetrics
+                                title="Token 明细"
+                                items={[
+                                  ["输入", tokens(g.input)],
+                                  ["输出", tokens(g.output)],
+                                  ["推理", tokens(g.reasoning)],
+                                  [
+                                    "缓存读取",
+                                    g.uncertain_cache_read > 0
+                                      ? "待核对"
+                                      : tokens(g.cache_read),
+                                  ],
+                                  ["缓存创建", tokens(g.cache_write)],
+                                ]}
+                              />
+                              <DetailMetrics
+                                title="调用情况"
+                                items={[
+                                  ["失败记录", number(g.failures) + " 条"],
+                                  [
+                                    "平均耗时",
+                                    g.avg_latency_ms != null
+                                      ? formatLatency(g.avg_latency_ms)
+                                      : "—",
+                                  ],
+                                  [
+                                    "流式平均首字延迟",
+                                    g.avg_ttft_ms == null
+                                      ? "—"
+                                      : formatLatency(g.avg_ttft_ms),
+                                  ],
+                                  [
+                                    "最近记录",
+                                    g.last_used
+                                      ? formatLocalTime(
+                                          g.last_used,
+                                          filters.timezone,
+                                        )
+                                      : "—",
+                                  ],
+                                ]}
+                              />
+                            </div>
                             {view === "clients" && open && validDates && (
                               <ClientModels
                                 managementKey={key}
