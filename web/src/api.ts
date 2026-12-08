@@ -1,4 +1,4 @@
-import { readSavedPanelKey } from "./panelSession";
+import { readSavedPanelLogin } from "./panelSession";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
@@ -91,7 +91,7 @@ declare global {
 }
 export const boot = window.__CPA_USAGE__;
 // Only reuse an active, same-origin CPA parent; a direct resource URL has no session.
-export function panelSessionKey(): string | null {
+function panelSession() {
   try {
     if (
       window.parent === window ||
@@ -109,7 +109,7 @@ export function panelSessionKey(): string | null {
     const base =
       api.origin +
       api.pathname.replace(/\/v0\/management\/plugins\/client-usage$/, "");
-    return readSavedPanelKey(
+    return readSavedPanelLogin(
       window.parent.localStorage,
       window.parent.location.host,
       base,
@@ -118,12 +118,17 @@ export function panelSessionKey(): string | null {
     return null;
   }
 }
+export function panelSessionKey(): string | null {
+  return panelSession()?.key ?? null;
+}
 function requirePanelSession(key: string) {
-  if (!key || panelSessionKey() !== key)
+  const session = panelSession();
+  if (!key || !session || session.key !== key)
     throw new APIError(
       "请返回 CPA 登录；同源自动连接需要在 CPA 登录时勾选记住密码",
       401,
     );
+  return session;
 }
 export class APIError extends Error {
   constructor(
@@ -267,6 +272,16 @@ export async function request<T>(
   // The old optional panel adapter has no permission for the new reset route.
   if (bridge && path !== "data/clear")
     return bridgeRequest<T>(path, method, body, signal);
+  return directRequest<T>(key, path, method, body, signal);
+}
+
+async function directRequest<T>(
+  key: string,
+  path: string,
+  method: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   requirePanelSession(key);
   const response = await fetch(boot.api + "/" + path, {
     method,
@@ -319,7 +334,7 @@ export function daysBefore(day: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-// Decode existing panel remarks only on explicit import; panelSession handles login reuse.
+// CPAMC stores the remarks for each API connection in its browser storage.
 function decodePanelNames(raw: string): unknown {
   if (!raw.startsWith("enc::v2::")) {
     if (raw.startsWith("enc::")) return {};
@@ -334,14 +349,39 @@ function decodePanelNames(raw: string): unknown {
 }
 export async function syncKeys(key: string) {
   if (bridge) return bridgeRequest("keys/sync", "POST", { from_panel: true });
-  requirePanelSession(key);
-  const prefix = boot.api.slice(0, boot.api.indexOf("/v0/management"));
+  return syncPanelKeys(key, false);
+}
+
+export async function fillMissingKeyNames(key: string, signal: AbortSignal) {
+  return syncPanelKeys(key, true, signal);
+}
+
+async function syncPanelKeys(
+  key: string,
+  fillOnly: boolean,
+  signal?: AbortSignal,
+) {
+  // CPAMC fingerprints the exact connection spelling used at login.
+  const { apiBase } = requirePanelSession(key);
+  let names: Record<string, string> = {};
+  try {
+    const saved = window.parent.localStorage.getItem(
+      "api-key-names:v1:" + apiBase,
+    );
+    if (saved) {
+      const value = decodePanelNames(saved);
+      if (value && typeof value === "object" && !Array.isArray(value))
+        names = value as Record<string, string>;
+    }
+  } catch {}
+  if (fillOnly && !Object.keys(names).length) return false;
   const response = await fetch(
-    prefix + "/v8/management/config/access/api-keys",
+    apiBase + "/v8/management/config/access/api-keys",
     {
       headers: { Authorization: "Bearer " + key },
       cache: "no-store",
       credentials: "omit",
+      signal,
     },
   );
   if (!response.ok)
@@ -352,21 +392,6 @@ export async function syncKeys(key: string) {
   const raw: unknown = await response.json();
   if (!Array.isArray(raw) || !raw.every((v) => typeof v === "string"))
     throw new Error("客户端 Key 配置格式不受支持");
-  let names: Record<string, string> = {};
-  let apiBase = location.origin + prefix;
-  try {
-    if (window.parent !== window) {
-      const doc = window.parent.document;
-      void doc;
-      apiBase = new URL(window.parent.location.href).origin + prefix;
-    }
-    const saved = localStorage.getItem("api-key-names:v1:" + apiBase);
-    if (saved) {
-      const value = decodePanelNames(saved);
-      if (value && typeof value === "object" && !Array.isArray(value))
-        names = value as Record<string, string>;
-    }
-  } catch {}
   const keys = raw.map((value) => {
     const hash = bytesToHex(
       sha256(
@@ -380,7 +405,16 @@ export async function syncKeys(key: string) {
       name: typeof names[hash] === "string" ? names[hash] : "",
     };
   });
-  await request(key, "keys/sync", "POST", { keys });
+  const selected = fillOnly ? keys.filter((entry) => entry.name.trim()) : keys;
+  if (fillOnly && !selected.length) return false;
+  const result = await directRequest<{ changed?: boolean }>(
+    key,
+    fillOnly ? "keys/names/fill" : "keys/sync",
+    "POST",
+    { keys: selected },
+    signal,
+  );
+  return result.changed === true;
 }
 
 export async function downloadCSV(key: string, filters: Filters) {

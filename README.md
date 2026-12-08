@@ -55,6 +55,8 @@ No panel upgrade is required. Sign into the stock, same-origin CPA panel with **
 
 Same-origin saved login is required by the stock panel: unsaved and cross-origin sessions cannot supply a management key. Those cases display a notice to return to CPA login. The previously available [panel patch](integrations/cpamc-client-usage.patch) remains optional for users who already use it; it is not needed for this release.
 
+Opening the dashboard with a saved same-origin CPA login imports missing client names from this browser’s remarks for the same connection. Existing names are preserved. Unnamed clients display their masked key. Use the manual sync action to apply changed panel names and refresh the full key list.
+
 ## Accounting and storage
 
 - Counts represent deduplicated **usage records**, including retries, account switches, and additional-model billing records. They are not exact client or upstream request counts. Rates and latency summaries use the same record unit.
@@ -65,7 +67,7 @@ Same-origin saved login is required by the stock panel: unsaved and cross-origin
 - Schema 3 converts earlier request rows into daily totals and validates counts and token sums before committing. Identities and remarks are preserved. Individual execution details, hourly trends, and exact P95 are no longer available after conversion. Back up the SQLite database before upgrading if you need to roll back or keep the original details.
 - Daily rows are grouped by calendar day, client key, provider, model, account, execution kind and outcome. The database uses the zone selected when daily aggregation is initialized. Average latency and streaming time to first token use only positive measurements. CSV exports daily summaries.
 - The database stores HMAC client identifiers and masked key suffixes plus short-lived execution fingerprints for replay protection. Raw keys, individual request fields, bodies, and response headers are not persisted. Fingerprints are rotated after about 24 hours as new events arrive.
-- Upgrades, restarts, and the default CPA uninstall preserve the database. The explicit **清空统计** action requires confirmation and deletes all usage totals while keeping remarks and configuration. A positive retention period removes expired daily summaries.
+- Upgrades, restarts, and the default CPA uninstall preserve the database. The explicit **清空统计** action requires confirmation and deletes all usage totals while keeping remarks and configuration. A positive retention period keeps today and the preceding configured number of calendar days. SQLite reuses freed pages, so deleting history may leave the file size unchanged.
 
 ## Build and validate
 
@@ -80,7 +82,7 @@ Build Linux packages with the Debian 12 toolchain:
 
 ```sh
 docker build --output type=local,dest=dist -f Dockerfile.linux .
-python3 scripts/container-smoke.py dist/client-usage_0.1.18_linux_amd64.zip --platform linux/amd64
+python3 scripts/container-smoke.py dist/client-usage_0.1.19_linux_amd64.zip --platform linux/amd64
 ```
 
 Use arm64 in the filename and platform option on Linux arm64. The container test uses the official CPA image and local synthetic Codex/Gemini upstreams.

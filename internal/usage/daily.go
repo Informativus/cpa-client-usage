@@ -36,8 +36,9 @@ const dailyAggregate = `COALESCE(SUM(e.calls),0),COALESCE(SUM(e.failed*e.calls),
  COALESCE(SUM(e.incomplete),0),COALESCE(SUM(e.uncertain),0),
  SUM(e.latency_sum)/NULLIF(SUM(e.latency_n),0),SUM(e.ttft_sum)/NULLIF(SUM(e.ttft_n),0)`
 
-const dailyUpsert = `INSERT INTO daily_usage(` + dailyColumns + `) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT DO UPDATE SET last_at=MAX(last_at,excluded.last_at),calls=calls+1,input=input+excluded.input,
+const dailyUpsert = `INSERT INTO daily_usage(` + dailyColumns + `) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)` + mergeDaily
+
+const mergeDaily = ` ON CONFLICT DO UPDATE SET last_at=MAX(last_at,excluded.last_at),calls=calls+excluded.calls,input=input+excluded.input,
  output=output+excluded.output,reasoning=reasoning+excluded.reasoning,cache_read=cache_read+excluded.cache_read,
  cache_write=cache_write+excluded.cache_write,total=total+excluded.total,missing_usage=missing_usage+excluded.missing_usage,
  incomplete=incomplete+excluded.incomplete,uncertain=uncertain+excluded.uncertain,latency_sum=latency_sum+excluded.latency_sum,
@@ -74,6 +75,14 @@ func dayStart(at time.Time, zone *time.Location) time.Time {
 		}
 	}
 	return midnight
+}
+
+// Use the civil date fields before converting to local midnight. In zones
+// with a midnight clock change, adding 24 hours or normalizing midnight first
+// can select the previous calendar day.
+func calendarDayOffset(date time.Time, days int, zone *time.Location) time.Time {
+	noon := time.Date(date.Year(), date.Month(), date.Day()+days, 12, 0, 0, 0, zone)
+	return dayStart(noon, zone)
 }
 
 func executionFingerprint(id string) []byte {
@@ -139,17 +148,24 @@ func (s *Store) migrateDaily(zone *time.Location) (bool, error) {
    SUM(e.total),SUM(e.missing_usage),SUM(` + incompleteUsageSQL + `),SUM(` + uncertainCacheReadSQL + `),
    SUM(CASE WHEN e.latency_ms>0 THEN e.latency_ms ELSE 0 END),SUM(e.latency_ms>0),
    SUM(CASE WHEN e.stream=1 AND e.ttft_ms>0 THEN e.ttft_ms ELSE 0 END),SUM(e.stream=1 AND e.ttft_ms>0)
-   FROM events e WHERE e.at>=? AND e.at<? GROUP BY e.client_id,e.provider,e.model,e.account_id,e.generate,e.failed,class`
-		for day := dayStart(time.UnixMilli(first.Int64), zone); day.UnixMilli() <= latest.Int64; {
-			nextCivilNoon := time.Date(day.Year(), day.Month(), day.Day()+1, 12, 0, 0, 0, zone)
-			next := dayStart(nextCivilNoon, zone)
-			if !next.After(day) {
+   FROM events e WHERE e.at>=? AND e.at<? GROUP BY e.client_id,e.provider,e.model,e.account_id,e.generate,e.failed,class` + mergeDaily
+		// Each interval is within one local date and a single UTC offset.
+		// Some zones repeat midnight or briefly return to the previous date.
+		// Merge both pieces into the same bucket as live ingestion.
+		for start := time.UnixMilli(first.Int64).In(zone); start.UnixMilli() <= latest.Int64; {
+			_, offset := start.Zone()
+			next := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, time.UTC).Add(-time.Duration(offset) * time.Second).In(zone)
+			_, transition := start.ZoneBounds()
+			if transition.After(start) && transition.Before(next) {
+				next = transition
+			}
+			if !next.After(start) {
 				return false, errors.New("could not advance daily history migration")
 			}
-			if _, err = tx.Exec(migrateDay, day.UnixMilli(), day.UnixMilli(), next.UnixMilli()); err != nil {
+			if _, err = tx.Exec(migrateDay, dayStart(start, zone).UnixMilli(), start.UnixMilli(), next.UnixMilli()); err != nil {
 				return false, err
 			}
-			day = next
+			start = next
 		}
 		var before, after [11]int64
 		targets := func(values *[11]int64) []any {

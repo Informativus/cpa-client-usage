@@ -278,3 +278,37 @@ func TestFilterRejectsUnsafeAndInvalidValues(t *testing.T) {
 		t.Fatal("query binding failed", sum, e)
 	}
 }
+
+func TestAutoFillKeyNamesPreservesRemarksAndConfiguration(t *testing.T) {
+	s, _ := testStore(t)
+	keys := []KeyInput{{Key: "synthetic-named", Name: "plugin edit"}, {Key: "synthetic-unnamed"}, {Key: "synthetic-unrelated"}}
+	if err := s.SyncKeys(keys); err != nil {
+		t.Fatal(err)
+	}
+	r := sample("before-fill", keys[1].Key, "codex")
+	ingest(t, s, r)
+	remarks := []KeyInput{{Key: keys[0].Key, Name: "browser name"}, {Key: keys[1].Key, Name: "browser remark"}}
+	for _, wantChanged := range []bool{true, false} {
+		changed, err := s.FillKeyNames(remarks)
+		if err != nil || changed != wantChanged {
+			t.Fatal(changed, err)
+		}
+	}
+	groups, err := s.Groups(window(t), "clients")
+	if err != nil || len(groups) != 3 {
+		t.Fatal(len(groups), err)
+	}
+	expected := map[string]string{
+		s.ClientID(keys[0].Key, "", true): "plugin edit",
+		s.ClientID(keys[1].Key, "", true): "browser remark",
+		s.ClientID(keys[2].Key, "", true): "未命名 Key",
+	}
+	for _, group := range groups {
+		if !group.Configured || group.Name != expected[group.ID] {
+			t.Fatal(group)
+		}
+		if group.ID == s.ClientID(keys[1].Key, "", true) && (group.Calls != 1 || group.Total != 150) {
+			t.Fatal(group)
+		}
+	}
+}

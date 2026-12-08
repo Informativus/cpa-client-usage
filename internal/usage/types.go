@@ -67,8 +67,8 @@ func ParseFilter(q url.Values, now time.Time, timezone string) (Filter, error) {
 		return f, errors.New("invalid timezone")
 	}
 	t := now.In(loc)
-	f.Start = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -6)
-	f.End = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+	f.Start = calendarDayOffset(t, -6, loc)
+	f.End = calendarDayOffset(t, 1, loc)
 	for _, bound := range []struct {
 		name   string
 		target *time.Time
@@ -79,14 +79,15 @@ func ParseFilter(q url.Values, now time.Time, timezone string) (Filter, error) {
 			continue
 		}
 		if len(v) == 10 {
-			parsed, e := time.ParseInLocation("2006-01-02", v, loc)
+			parsed, e := time.Parse("2006-01-02", v)
 			if e != nil {
 				return f, errors.New("invalid date")
 			}
+			offset := 0
 			if bound.end {
-				parsed = parsed.AddDate(0, 0, 1)
+				offset = 1
 			}
-			*bound.target = parsed
+			*bound.target = calendarDayOffset(parsed, offset, loc)
 		} else {
 			parsed, e := time.Parse(time.RFC3339, v)
 			if e != nil {
@@ -95,7 +96,11 @@ func ParseFilter(q url.Values, now time.Time, timezone string) (Filter, error) {
 			*bound.target = parsed
 		}
 	}
-	if !f.End.After(f.Start) || f.End.After(f.Start.In(loc).AddDate(0, 0, 366)) {
+	maxEnd := f.Start.In(loc).AddDate(0, 0, 366)
+	if len(q.Get("start")) <= 10 && len(q.Get("end")) <= 10 {
+		maxEnd = calendarDayOffset(f.Start.In(loc), 366, loc)
+	}
+	if !f.End.After(f.Start) || f.End.After(maxEnd) {
 		return f, errors.New("date range must be positive and at most 366 days")
 	}
 	for _, p := range []struct {
@@ -205,27 +210,5 @@ func ParseDailyFilter(q url.Values, now time.Time, zone string) (Filter, error) 
 	}
 	filter, err := ParseFilter(q, now, zone)
 	filter.Bucket = "day"
-	if err == nil {
-		loc, loadErr := time.LoadLocation(zone)
-		if loadErr != nil {
-			return Filter{}, loadErr
-		}
-		for _, bound := range []struct {
-			name   string
-			target *time.Time
-			offset int
-		}{
-			{"start", &filter.Start, 0}, {"end", &filter.End, 1},
-		} {
-			if text := q.Get(bound.name); text != "" {
-				parsed, dateErr := time.Parse("2006-01-02", text)
-				if dateErr != nil {
-					return Filter{}, dateErr
-				}
-				noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day()+bound.offset, 12, 0, 0, 0, loc)
-				*bound.target = dayStart(noon, loc)
-			}
-		}
-	}
 	return filter, err
 }

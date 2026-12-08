@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -158,5 +159,102 @@ func TestDailyFilterRequiresCalendarDatesAndStoredZone(t *testing.T) {
 	f, err := ParseDailyFilter(url.Values{"start": {"2026-12-06"}, "end": {"2026-12-06"}, "bucket": {"hour"}}, time.Now(), "UTC")
 	if err != nil || f.Bucket != "day" || f.End.Sub(f.Start) != 24*time.Hour {
 		t.Fatal(f, err)
+	}
+}
+
+func TestDailyReportAcrossSkippedMidnight(t *testing.T) {
+	zone, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenDaily(filepath.Join(t.TempDir(), "daily.sqlite"), zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2025, 9, 7, 12, 0, 0, 0, zone)
+	r := sample("spring-transition", "synthetic-client", "codex")
+	r.RequestedAt = now
+	ingest(t, s, r)
+	for _, tc := range []struct {
+		start, end, first, last string
+		days                    int
+	}{
+		{"2025-09-07", "2025-09-07", "2025-09-07", "2025-09-07", 1},
+		{"2025-09-06", "2025-09-07", "2025-09-06", "2025-09-07", 2},
+		{"", "", "2025-09-01", "2025-09-07", 7},
+	} {
+		f, err := ParseDailyFilter(url.Values{"start": {tc.start}, "end": {tc.end}}, now, zone.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		trend, err := s.Trend(f)
+		if err != nil || len(trend) != tc.days || trend[0].At != tc.first || trend[len(trend)-1].At != tc.last || trend[len(trend)-1].Total != 150 {
+			t.Errorf("range %s..%s: %+v, %v", tc.start, tc.end, trend, err)
+		}
+	}
+}
+
+func TestDailyRetentionBoundsWriterBatchAndCountsExecutions(t *testing.T) {
+	s, err := OpenDaily(filepath.Join(t.TempDir(), "retention.sqlite"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	day := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for i := 0; i <= retentionBatch; i++ {
+		r := sample(fmt.Sprintf("old-%d", i), "synthetic-client", "codex")
+		r.Model = fmt.Sprintf("model-%04d", i)
+		r.RequestedAt = day
+		ingest(t, s, r)
+		r.RequestID += "-second"
+		ingest(t, s, r)
+	}
+	cutoff := day.AddDate(0, 0, 1)
+	r := sample("within-retention", "synthetic-client", "codex")
+	r.RequestedAt = cutoff
+	ingest(t, s, r)
+	n, more, err := s.pruneBatch(context.Background(), cutoff)
+	if err != nil || n != 2*retentionBatch || !more {
+		t.Fatal(n, more, err)
+	}
+	s.pruneExpired(context.Background(), cutoff)
+	var remaining int64
+	if err := s.db.QueryRow("SELECT SUM(calls) FROM daily_usage").Scan(&remaining); err != nil || remaining != 1 || s.retention.pruned.Load() != 2 {
+		t.Fatal(remaining, s.retention.pruned.Load(), err)
+	}
+}
+
+func TestMigrationAttributesBothRepeatedMidnightHoursToLocalDay(t *testing.T) {
+	legacy, path := testStore(t)
+	zone, err := time.LoadLocation("Asia/Amman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Midnight occurred twice. A migration that starts at Go's chosen
+	// midnight (the later one here) drops or misattributes the first hour.
+	for i, stamp := range []string{"2020-10-29T23:30:00+03:00", "2020-10-30T00:30:00+03:00", "2020-10-30T00:30:00+02:00"} {
+		r := sample(fmt.Sprintf("fold-%d", i), "synthetic-client", "codex")
+		r.RequestedAt, err = time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ingest(t, legacy, r)
+	}
+	if err = legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenDaily(path, zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	f, err := ParseDailyFilter(url.Values{"start": {"2020-10-30"}, "end": {"2020-10-30"}}, time.Now(), zone.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, err := s.Summary(f)
+	if err != nil || total.Calls != 2 || total.Total != 300 {
+		t.Fatal(total, err)
 	}
 }

@@ -1,10 +1,10 @@
 // CPAMC's documented trusted-resource mode reuses its existing saved login.
 // This module never writes a credential or reads legacy retired login formats.
-export function readSavedPanelKey(
+export function readSavedPanelLogin(
   storage: Pick<Storage, "getItem">,
   host: string,
   expectedBase: string,
-): string | null {
+): { key: string; apiBase: string } | null {
   try {
     if (storage.getItem("isLoggedIn") !== "true") return null;
     const raw = storage.getItem("cli-proxy-auth");
@@ -43,7 +43,14 @@ export function readSavedPanelKey(
     )
       return null;
     const key = state.managementKey.trim();
-    return key && key.length <= 16384 && !/[\r\n]/.test(key) ? key : null;
+    return key && key.length <= 16384 && !/[\r\n]/.test(key)
+      ? {
+          key,
+          apiBase: state.apiBase
+            .replace(/\/+$/, "")
+            .replace(/\/v8\/management$/i, ""),
+        }
+      : null;
   } catch {
     return null;
   }

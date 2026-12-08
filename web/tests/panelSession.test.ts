@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readSavedPanelKey } from "../src/panelSession";
+import { readSavedPanelLogin } from "../src/panelSession";
 
+function readSavedPanelKey(...args: Parameters<typeof readSavedPanelLogin>) {
+  return readSavedPanelLogin(...args)?.key ?? null;
+}
 const base = "https://cpa.example:8317";
 function fixture(
   state: Record<string, unknown>,
@@ -116,8 +119,13 @@ test("requests stop when the parent logs out and late responses cannot restore o
     value: location,
     configurable: true,
   });
-  const { panelSessionKey, request, clearStatistics, APIError } =
-    await import("../src/api");
+  const {
+    panelSessionKey,
+    request,
+    clearStatistics,
+    fillMissingKeyNames,
+    APIError,
+  } = await import("../src/api");
   let calls = 0;
   let finish: (r: Response) => void = () => {};
   Object.defineProperty(globalThis, "fetch", {
@@ -130,6 +138,14 @@ test("requests stop when the parent logs out and late responses cannot restore o
     configurable: true,
   });
   assert.equal(panelSessionKey(), "synthetic-panel-key");
+  assert.equal(
+    await fillMissingKeyNames(
+      "synthetic-panel-key",
+      new AbortController().signal,
+    ),
+    false,
+  );
+  assert.equal(calls, 0);
   const pending = request("synthetic-panel-key", "report");
   storage = fixture(saved, "false");
   finish(new Response(JSON.stringify({ total: 790 }), { status: 200 }));

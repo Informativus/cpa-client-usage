@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   APIError,
@@ -7,6 +7,7 @@ import {
   daysBefore,
   downloadCSV,
   clearStatistics,
+  fillMissingKeyNames,
   initBridge,
   hasBridge,
   panelSessionKey,
@@ -23,6 +24,10 @@ import {
 } from "./api";
 import "./theme.css";
 import "./style.css";
+import {
+  NotificationContainer,
+  type UsageNotification,
+} from "./components/ui/NotificationContainer";
 import { Select } from "./components/ui/Select";
 import { DateRangePicker } from "./components/ui/DateRangePicker";
 import { formatTokens, type TokenUnit } from "./format";
@@ -129,7 +134,6 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     arrow: <path d="m9 5 7 7-7 7" />,
     trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />,
-    check: <path d="m5 12 4 4L19 6" />,
     edit: (
       <>
         <path d="m15 4 5 5L9 20H4v-5ZM13 6l5 5" />
@@ -169,6 +173,10 @@ function Empty({
     </div>
   );
 }
+function keyLabel(name: string, masked: string | undefined) {
+  return name === "未命名 Key" && masked ? masked : name;
+}
+
 function formatLocalTime(value: string, timeZone: string) {
   return new Date(value).toLocaleString("zh-CN", { timeZone, hour12: false });
 }
@@ -209,8 +217,16 @@ function App() {
     [page, setPage] = useState(0),
     [search, setSearch] = useState(""),
     [refresh, setRefresh] = useState(0),
-    [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState("");
+    [busy, setBusy] = useState(false);
+  const [notifications, setNotifications] = useState<UsageNotification[]>([]);
+  const nextNotice = useRef(0);
+  const removeNotification = useCallback((id: string) => {
+    setNotifications((current) => current.filter((notice) => notice.id !== id));
+  }, []);
+  function showSuccess(message: string) {
+    const notice = { id: String(++nextNotice.current), message };
+    setNotifications((current) => [...current, notice]);
+  }
   const [editing, setEditing] = useState<Group | null>(null),
     [newName, setNewName] = useState(""),
     [expanded, setExpanded] = useState<string | null>(null);
@@ -242,7 +258,7 @@ function App() {
     setSessionMessage("请返回 CPA 登录后，从插件菜单重新打开用量统计");
     setEditing(null);
     setExpanded(null);
-    setNotice("");
+    setNotifications([]);
     setError("");
   };
   useEffect(
@@ -304,6 +320,23 @@ function App() {
       window.removeEventListener("storage", sync);
     };
   }, []);
+  useEffect(() => {
+    if (!connected) return;
+    const savedKey = panelSessionKey();
+    if (!savedKey) return;
+    const controller = new AbortController();
+    fillMissingKeyNames(savedKey, controller.signal).then(
+      (changed) => {
+        if (changed && !controller.signal.aborted)
+          setRefresh((value) => value + 1);
+      },
+      () => {
+        // Remarks are optional. The dashboard can still show its stored names
+        // and masked keys, and the manual sync action reports any retry error.
+      },
+    );
+    return () => controller.abort();
+  }, [connected, key]);
   useEffect(() => {
     try {
       if (window.parent !== window) {
@@ -452,9 +485,7 @@ function App() {
       setExpanded(null);
       setPage(0);
       setClearOpen(false);
-      setNotice(
-        `已清空 ${number(result.deleted_records)} 条历史用量，Key 备注和配置已保留`,
-      );
+      showSuccess(`已清空 ${number(result.deleted_records)} 条用量记录`);
     } catch (error) {
       setClearError(
         error instanceof Error ? error.message : "清空失败，请稍后重试",
@@ -471,11 +502,10 @@ function App() {
     reload = true,
   ) {
     setBusy(true);
-    setNotice("");
     setError("");
     try {
       await fn();
-      setNotice(message);
+      showSuccess(message);
       if (reload) setRefresh((v) => v + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -553,20 +583,21 @@ function App() {
       </header>
       <section className="filters-panel" aria-label="统计筛选">
         <div className="date-row">
-          <div className="periods">
-            {[
-              [1, "今天"],
-              [7, "近 7 天"],
-              [30, "近 30 天"],
-            ].map(([days, label]) => (
+          <div className="periods" role="group" aria-label="快捷日期范围">
+            {(
+              [
+                [1, "今天"],
+                [7, "近 7 天"],
+                [30, "近 30 天"],
+              ] as const
+            ).map(([days, label]) => (
               <button
                 key={days}
-                onClick={() => preset(days as number)}
-                className={
+                type="button"
+                onClick={() => preset(days)}
+                aria-pressed={
                   filters.end === today &&
-                  filters.start === daysBefore(today, (days as number) - 1)
-                    ? "selected"
-                    : ""
+                  filters.start === daysBefore(today, days - 1)
                 }
               >
                 {label}
@@ -611,7 +642,7 @@ function App() {
               ["account", "accounts"],
             ] as const
           ).map(([field, dim]) => (
-            <label key={field}>
+            <div className="filter-field" key={field}>
               <span>{names[dim]}</span>
               <Select
                 ariaLabel={names[dim]}
@@ -621,13 +652,18 @@ function App() {
                   { value: "", label: "全部" + names[dim] },
                   ...(options?.[dim] || []).map((g) => ({
                     value: g.id,
-                    label: g.name + (dim === "clients" ? " · " + g.masked : ""),
+                    label:
+                      dim === "clients" && g.masked
+                        ? keyLabel(g.name, g.masked) === g.masked
+                          ? g.masked
+                          : g.name + " · " + g.masked
+                        : g.name,
                   })),
                 ]}
               />
-            </label>
+            </div>
           ))}
-          <label>
+          <div className="filter-field">
             <span>记录结果</span>
             <Select
               ariaLabel="记录结果"
@@ -650,8 +686,8 @@ function App() {
                 })),
               ]}
             />
-          </label>
-          <label>
+          </div>
+          <div className="filter-field">
             <span>记录类型</span>
             <Select
               ariaLabel="记录类型"
@@ -663,18 +699,9 @@ function App() {
                 { value: "all", label: "全部类型" },
               ]}
             />
-          </label>
+          </div>
         </div>
       </section>
-      {notice && (
-        <div className="notice" role="status">
-          <Icon name="check" />
-          {notice}
-          <button aria-label="关闭提示" onClick={() => setNotice("")}>
-            <Icon name="close" size={15} />
-          </button>
-        </div>
-      )}
       {error && (
         <div className="error-banner" role="alert">
           {error}
@@ -797,10 +824,7 @@ function App() {
                     title="同步 Key 和备注"
                     disabled={busy}
                     onClick={() =>
-                      action(
-                        () => syncKeys(key),
-                        "已同步当前客户端 Key 和可读取的备注；已有历史继续保留",
-                      )
+                      action(() => syncKeys(key), "客户端 Key 和备注已同步")
                     }
                   >
                     <Icon name="key" size={15} />
@@ -816,7 +840,7 @@ function App() {
                     onClick={() =>
                       action(
                         () => request(key, "accounts/sync", "POST"),
-                        "已更新上游账号显示名称",
+                        "账号名称已同步",
                       )
                     }
                   >
@@ -834,7 +858,7 @@ function App() {
                   onClick={() =>
                     action(
                       () => downloadCSV(key, filters),
-                      "CSV 已导出，包含当前筛选条件下的每日汇总",
+                      "每日汇总已导出",
                       false,
                     )
                   }
@@ -898,6 +922,10 @@ function App() {
                         : 0;
                       const open = expanded === g.id;
                       const detailID = "usage-detail-" + rank;
+                      const label =
+                        view === "clients"
+                          ? keyLabel(g.name, g.masked)
+                          : g.name;
                       return (
                         <div className="rank-entry" key={g.id}>
                           <button
@@ -910,8 +938,8 @@ function App() {
                               {String(rank).padStart(2, "0")}
                             </span>
                             <span className="rank-name">
-                              <strong title={g.name}>{g.name}</strong>
-                              {view === "clients" && (
+                              <strong title={label}>{label}</strong>
+                              {view === "clients" && label !== g.masked && (
                                 <small className="mono">{g.masked}</small>
                               )}
                             </span>
@@ -1072,8 +1100,13 @@ function App() {
                             <tr key={index}>
                               <td className="mono">{row.day}</td>
                               <td>
-                                <strong>{row.client}</strong>
-                                <small className="mono">{row.masked}</small>
+                                <strong>
+                                  {keyLabel(row.client, row.masked)}
+                                </strong>
+                                {keyLabel(row.client, row.masked) !==
+                                  row.masked && (
+                                  <small className="mono">{row.masked}</small>
+                                )}
                               </td>
                               <td>
                                 <strong>{row.model}</strong>
@@ -1121,7 +1154,7 @@ function App() {
                     {eventsError ? (
                       eventsError
                     ) : eventsLoading || (!events && validDates) ? (
-                      "正在读取用量明细…"
+                      "正在读取每日汇总…"
                     ) : events ? (
                       <>
                         共 {number(events.total)} 行汇总 · 第{" "}
@@ -1189,15 +1222,20 @@ function App() {
           <p className="missing-usage-note">
             有 {number(totals.uncertain_cache_read)}{" "}
             条历史或兼容记录的缓存读取待核对，
-            无法从已存分项确认读取与创建的归属。原记录保留，总 Token 不受影响。
+            无法从已存分项确认读取与创建的归属。汇总沿用宿主上报的总 Token。
           </p>
         )}
         {(health?.retention_days ?? 0) > 0 && (
           <p>
-            仅保留最近 {health?.retention_days} 天的汇总，过期用量不计入统计。
+            保留今天和此前 {health?.retention_days}{" "}
+            天的汇总，定期清理更早的统计。
           </p>
         )}
       </section>
+      <NotificationContainer
+        notifications={notifications}
+        removeNotification={removeNotification}
+      />
       <dialog
         ref={clearDialog}
         className="name-dialog"
@@ -1219,7 +1257,7 @@ function App() {
           </button>
         </div>
         <p>
-          将删除本插件全部历史用量、趋势和明细，包括当前筛选范围之外的数据。Key
+          将清空所有日期的用量汇总，包括当前筛选范围之外的数据。Key
           备注和配置会保留。
         </p>
         <p className="fineprint">此操作无法撤销，清空后从新的用量开始统计。</p>
@@ -1261,7 +1299,7 @@ function App() {
                   name: newName,
                 });
                 setEditing(null);
-              }, "备注已保存，历史归属保持不变");
+              }, "备注已保存");
           }}
         >
           <div className="panel-heading">

@@ -44,7 +44,12 @@ func (s *Store) ConfigureRetention(days int) {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
-			s.pruneExpired(ctx, time.Now().UTC().AddDate(0, 0, -days))
+			now := time.Now()
+			cutoff := now.UTC().AddDate(0, 0, -days)
+			if s.dailyZone != nil {
+				cutoff = calendarDayOffset(now.In(s.dailyZone), -days, s.dailyZone)
+			}
+			s.pruneExpired(ctx, cutoff)
 			select {
 			case <-ctx.Done():
 				return
@@ -54,38 +59,45 @@ func (s *Store) ConfigureRetention(days int) {
 	}()
 }
 
-func (s *Store) pruneBatch(ctx context.Context, cutoff time.Time) (int64, error) {
+func (s *Store) pruneBatch(ctx context.Context, cutoff time.Time) (records int64, more bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dailyZone != nil {
-		// Retain complete calendar days and report the number of expired executions.
-		tx, err := s.db.BeginTx(ctx, nil)
+		// Limit the write transaction by summary rows, even if a row covers
+		// millions of executions. RETURNING counts only the rows removed.
+		const pk = "(at,client_id,provider,model,account_id,generate,failed,status)"
+		rows, err := s.db.QueryContext(ctx, `DELETE FROM daily_usage WHERE `+pk+` IN (
+			SELECT at,client_id,provider,model,account_id,generate,failed,status
+			FROM daily_usage WHERE at<? ORDER BY at LIMIT ?
+		) RETURNING calls`, dayStart(cutoff, s.dailyZone).UnixMilli(), retentionBatch)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		defer tx.Rollback()
-		bound := dayStart(cutoff, s.dailyZone).UnixMilli()
-		var count int64
-		if err = tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(calls),0) FROM daily_usage WHERE at<?", bound).Scan(&count); err != nil {
-			return 0, err
+		defer rows.Close()
+		var buckets int
+		for rows.Next() {
+			var calls int64
+			if err = rows.Scan(&calls); err != nil {
+				return 0, false, err
+			}
+			buckets++
+			records += calls
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM daily_usage WHERE at<?", bound); err != nil {
-			return 0, err
-		}
-		return count, tx.Commit()
+		return records, buckets == retentionBatch, rows.Err()
 	}
 	result, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE id IN (
 		SELECT id FROM events WHERE at<? ORDER BY at LIMIT ?
 	)`, cutoff.UnixMilli(), retentionBatch)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return result.RowsAffected()
+	records, err = result.RowsAffected()
+	return records, records == retentionBatch, err
 }
 
 func (s *Store) pruneExpired(ctx context.Context, cutoff time.Time) {
 	for ctx.Err() == nil {
-		removed, err := s.pruneBatch(ctx, cutoff)
+		removed, more, err := s.pruneBatch(ctx, cutoff)
 		if err != nil {
 			if ctx.Err() == nil {
 				s.retention.errors.Add(1)
@@ -93,7 +105,7 @@ func (s *Store) pruneExpired(ctx context.Context, cutoff time.Time) {
 			return
 		}
 		s.retention.pruned.Add(removed)
-		if s.dailyZone != nil || removed < retentionBatch {
+		if !more {
 			return
 		}
 		// Let ingestion acquire the writer between cleanup batches.

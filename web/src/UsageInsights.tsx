@@ -208,7 +208,7 @@ export function ClientModels({
                 key={JSON.stringify([model.provider, model.model])}
                 type="button"
                 onClick={() => onSelect(model)}
-                title={`查看 ${model.model} 用量明细`}
+                title={`查看 ${model.model} 每日用量汇总`}
               >
                 <span className="client-model-name">
                   <strong>{model.model}</strong>

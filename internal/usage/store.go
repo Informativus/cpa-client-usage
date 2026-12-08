@@ -372,17 +372,28 @@ type KeyInput struct {
 }
 
 func (s *Store) SyncKeys(keys []KeyInput) error {
+	_, err := s.syncKeys(keys, false)
+	return err
+}
+
+// FillKeyNames imports browser remarks without replacing an existing name
+// or changing the configuration state of unrelated clients.
+func (s *Store) FillKeyNames(keys []KeyInput) (bool, error) {
+	return s.syncKeys(keys, true)
+}
+
+func (s *Store) syncKeys(keys []KeyInput, fillOnly bool) (bool, error) {
 	if len(keys) > 2000 {
-		return errors.New("too many keys")
+		return false, errors.New("too many keys")
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
 		if strings.TrimSpace(k.Key) == "" || len(k.Key) > 4096 {
-			return errors.New("invalid key")
+			return false, errors.New("invalid key")
 		}
 		id := s.ClientID(strings.TrimSpace(k.Key), "", true)
 		if seen[id] {
-			return errors.New("duplicate key")
+			return false, errors.New("duplicate key")
 		}
 		seen[id] = true
 	}
@@ -390,22 +401,35 @@ func (s *Store) SyncKeys(keys []KeyInput) error {
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("UPDATE clients SET configured=0 WHERE native=1"); err != nil {
-		return err
+	conflict := "ON CONFLICT(id) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE clients.name END,configured=1"
+	if fillOnly {
+		conflict = `ON CONFLICT(id) DO UPDATE SET name=CASE WHEN clients.name='' THEN excluded.name ELSE clients.name END,
+			configured=1 WHERE clients.name='' OR clients.configured=0`
+	} else if _, err = tx.Exec("UPDATE clients SET configured=0 WHERE native=1"); err != nil {
+		return false, err
 	}
+	changed := false
 	for _, k := range keys {
 		key := strings.TrimSpace(k.Key)
 		id := s.ClientID(key, "", true)
 		name := clean(k.Name, 80)
-		_, err = tx.Exec(`INSERT INTO clients(id,name,masked,native,configured,first_seen,last_seen) VALUES(?,?,?,1,1,0,0) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE clients.name END,configured=1`, id, name, MaskKey(key))
-		if err != nil {
-			return err
+		if fillOnly && name == "" {
+			continue
 		}
+		result, err := tx.Exec(`INSERT INTO clients(id,name,masked,native,configured,first_seen,last_seen) VALUES(?,?,?,1,1,0,0) `+conflict, id, name, MaskKey(key))
+		if err != nil {
+			return false, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		changed = changed || n > 0
 	}
-	return tx.Commit()
+	return changed, tx.Commit()
 }
 
 func (s *Store) Rename(id, name string) error {
@@ -462,7 +486,7 @@ func (s *Store) SyncAccounts(entries []AccountInput) error {
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.18", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.19", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "ignored_before_clear_since_start": s.ignoredBeforeClear.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,
@@ -677,7 +701,7 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	out := []Bucket{}
 	start := f.Start.In(loc)
 	if f.Bucket == "day" {
-		start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+		start = dayStart(start, loc)
 	}
 	emitted := map[string]bool{}
 	for at := start; at.Before(f.End); {
@@ -695,7 +719,7 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 			emitted[key] = true
 		}
 		if f.Bucket == "day" {
-			at = at.AddDate(0, 0, 1)
+			at = calendarDayOffset(at, 1, loc)
 		} else {
 			// Advance to the next local hour or offset transition, whichever
 			// occurs first. Hour truncation can cross a half-hour DST boundary.

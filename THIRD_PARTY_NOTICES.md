@@ -1,13 +1,13 @@
 # Third-party notices
 
-The theme tokens, Select component, positioning helper, and segmented tab style
+The theme tokens, Select component, positioning helper, notification card styles and behavior, notification timer, and segmented tab style
 are adapted from [Cli-Proxy-API-Management-Center](https://github.com/router-for-me/Cli-Proxy-API-Management-Center),
 commit d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d.
 
 MIT License. Copyright (c) 2026 Router-For.ME.
 The full permission and warranty terms are reproduced in LICENSE.
 
-The chevron path is from Lucide, ISC license, Copyright (c) Lucide Contributors.
+The chevron, success, and close icon paths are from Lucide, ISC license, Copyright (c) Lucide Contributors.
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice

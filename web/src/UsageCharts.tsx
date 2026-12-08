@@ -69,7 +69,6 @@ export function UsageTrend({
               key={id}
               type="button"
               aria-pressed={metric === id}
-              className={metric === id ? "selected" : ""}
               onClick={() => {
                 setMetric(id);
                 setActive(null);
