@@ -114,37 +114,24 @@ func TestCSVEscapesFormulaAndLifecycleErrors(t *testing.T) {
 	}
 }
 
-func TestCSVIncludesFailureAndTimingDetails(t *testing.T) {
+func TestCSVGroupsExecutionsWithoutRequestDetails(t *testing.T) {
 	r := testRuntime(t)
 	for _, raw := range []string{
-		`{"RequestID":"stream","APIKey":"sk-csv-example-client","Provider":"codex","RequestedAt":"2026-12-06T02:00:00Z","Stream":true,"Latency":1000000000,"TTFT":300000000,"Failed":true,"Failure":{"StatusCode":503}}`,
-		`{"RequestID":"missing","APIKey":"sk-csv-example-client","Provider":"codex","RequestedAt":"2026-12-06T01:00:00Z","Stream":false}`,
+		`{"RequestID":"synthetic-second","APIKey":"sk-sample-client","Provider":"codex","RequestedAt":"2026-12-06T01:00:00Z","Latency":1000000000,"Stream":true,"TTFT":300000000,"Failed":true,"Failure":{"StatusCode":500},"Detail":{"TotalTokens":100}}`,
+		`{"RequestID":"synthetic-first","APIKey":"sk-sample-client","Provider":"codex","RequestedAt":"2026-12-06T01:01:00Z","Latency":2000000000,"Detail":{"TotalTokens":50}}`,
 	} {
-		response := decode(t, r.Call("usage.handle", []byte(raw)))
-		if response["ok"] != true {
-			t.Fatal(response)
+		if reply := decode(t, r.Call("usage.handle", []byte(raw))); reply["ok"] != true {
+			t.Fatal(reply)
 		}
 	}
-	resp := r.Handle(Request{
-		Method: "GET", Path: "/v0/management/plugins/client-usage/export",
-		Query: url.Values{"start": {"2026-12-06"}, "end": {"2026-12-06"}},
-	})
-	if resp.StatusCode != 200 {
-		t.Fatal(resp.StatusCode, string(resp.Body))
+	response := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/export", Query: url.Values{"start": {"2026-12-06"}, "end": {"2026-12-06"}}})
+	csvText := strings.TrimPrefix(string(response.Body), "\ufeff")
+	rows, err := csv.NewReader(strings.NewReader(csvText)).ReadAll()
+	if err != nil || len(rows) != 2 || rows[1][6] != "2" || rows[1][7] != "1" || rows[1][13] != "150" || rows[1][14] != "1500.000000" || rows[1][15] != "300.000000" {
+		t.Fatal(rows, err)
 	}
-	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(resp.Body), "\ufeff"))).ReadAll()
-	if err != nil || len(records) != 3 {
-		t.Fatal(records, err)
-	}
-	header, measured, missing := records[0], records[1], records[2]
-	if len(header) != 21 || header[14] != "执行 ID" || header[15] != "HTTP 状态码" || header[16] != "首字延迟 ms" || header[17] != "用量缺失" || header[18] != "流式" || header[19] != "用量不完整" || header[20] != "缓存读取待核对" {
-		t.Fatal(header)
-	}
-	if measured[13] != "1000.000000" || measured[15] != "503" || measured[16] != "300.000000" || measured[17] != "true" || measured[18] != "true" {
-		t.Fatal(measured)
-	}
-	if missing[13] != "" || missing[15] != "" || missing[16] != "" || missing[18] != "false" {
-		t.Fatal(missing)
+	if strings.Contains(csvText, "synthetic-first") || strings.Contains(csvText, "synthetic-second") {
+		t.Fatal("CSV exposed execution identifiers")
 	}
 }
 
@@ -170,12 +157,12 @@ func TestAccountingQualityInReportEventsAndCSV(t *testing.T) {
 	}
 	response := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/events", Query: query})
 	events := decode(t, response.Body)["items"].([]any)
-	if len(events) != 2 || events[0].(map[string]any)["incomplete_usage"] != true || events[1].(map[string]any)["uncertain_cache_read"] != true {
+	if len(events) != 2 || events[1].(map[string]any)["incomplete_usage"] != float64(1) || events[0].(map[string]any)["uncertain_cache_read"] != float64(1) {
 		t.Fatal(events)
 	}
 	export := r.Handle(Request{Method: "GET", Path: "/v0/management/plugins/client-usage/export", Query: query})
 	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(export.Body), "\ufeff"))).ReadAll()
-	if err != nil || len(rows) != 3 || rows[1][19] != "true" || rows[1][20] != "false" || rows[2][19] != "false" || rows[2][20] != "true" {
+	if err != nil || len(rows) != 3 || rows[2][17] != "1" || rows[2][18] != "0" || rows[1][17] != "0" || rows[1][18] != "1" {
 		t.Fatal(rows, err)
 	}
 }
@@ -200,5 +187,26 @@ func TestAccountSyncUsesOfficialAuthIndexField(t *testing.T) {
 	accounts := decode(t, response.Body)["accounts"].([]any)
 	if len(accounts) != 1 || accounts[0].(map[string]any)["name"] != "Synthetic account label" {
 		t.Fatalf("account label was not synced: %+v", accounts)
+	}
+}
+
+func TestClearRequiresExplicitConfirmationAndClearsHistory(t *testing.T) {
+	r := testRuntime(t)
+	event := []byte(`{"RequestID":"clear-runtime-event","APIKey":"synthetic-client","IsNativeKey":true,"Provider":"codex","RequestedAt":"2026-12-06T01:00:00Z","Detail":{"TotalTokens":150}}`)
+	if decode(t, r.Call("usage.handle", event))["ok"] != true {
+		t.Fatal("seed failed")
+	}
+	path := "/v0/management/plugins/client-usage/data/clear"
+	for _, body := range []string{"", `{}`, `{"confirm":"wrong"}`} {
+		if resp := r.Handle(Request{Method: "POST", Path: path, Body: []byte(body)}); resp.StatusCode != 400 {
+			t.Fatal(resp.StatusCode)
+		}
+	}
+	if resp := r.Handle(Request{Method: "GET", Path: path}); resp.StatusCode != 404 {
+		t.Fatal(resp.StatusCode)
+	}
+	resp := r.Handle(Request{Method: "POST", Path: path, Body: []byte(`{"confirm":"clear-history"}`)})
+	if resp.StatusCode != 200 || decode(t, resp.Body)["deleted_records"] != float64(1) {
+		t.Fatal(resp.StatusCode, string(resp.Body))
 	}
 }

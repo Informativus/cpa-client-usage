@@ -57,32 +57,13 @@ export type Health = {
   retention_days?: number;
   retention_errors_since_start?: number;
 };
-export type UsageEvent = {
-  id: string;
-  time: string;
-  client_id: string;
+export type UsageEvent = Totals & {
+  day: string;
   client: string;
   masked: string;
   provider: string;
   model: string;
-  alias: string;
-  response_model: string;
   account: string;
-  failed: boolean;
-  status: number;
-  generate: boolean;
-  stream: boolean;
-  latency_ms: number;
-  ttft_ms: number;
-  Input: number;
-  Output: number;
-  Reasoning: number;
-  CacheRead: number;
-  CacheWrite: number;
-  Total: number;
-  missing_usage: boolean;
-  incomplete_usage: boolean;
-  uncertain_cache_read: boolean;
 };
 export type EventPage = {
   items: UsageEvent[];
@@ -283,7 +264,9 @@ export async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  if (bridge) return bridgeRequest<T>(path, method, body, signal);
+  // The old optional panel adapter has no permission for the new reset route.
+  if (bridge && path !== "data/clear")
+    return bridgeRequest<T>(path, method, body, signal);
   requirePanelSession(key);
   const response = await fetch(boot.api + "/" + path, {
     method,
@@ -428,4 +411,13 @@ export async function downloadCSV(key: string, filters: Filters) {
   a.download = "client-usage-" + filters.start + "_" + filters.end + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Keep the destructive action on the documented, authenticated same-origin path.
+// Older optional panel bridges did not allow this newly added operation.
+export async function clearStatistics(): Promise<{ deleted_records: number }> {
+  const key = panelSessionKey();
+  if (!key)
+    throw new APIError("清空统计需要官方同源面板中可读取的已保存登录", 403);
+  return request(key, "data/clear", "POST", { confirm: "clear-history" });
 }

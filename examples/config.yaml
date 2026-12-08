@@ -7,7 +7,7 @@ plugins:
       enabled: true
       database_path: "./data/client-usage.sqlite"
       timezone: "Asia/Shanghai"
-      # 0 preserves all history. Set a positive day count to delete older events.
+      # 0 preserves all history. Set a positive day count to delete older daily summaries.
       retention_days: 0
 
 # If using the optional customized management.html, merge this setting too.

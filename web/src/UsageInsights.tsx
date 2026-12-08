@@ -19,10 +19,7 @@ const failureBuckets: FailureBucket[] = [
   "unknown",
 ];
 
-type Percentile = { samples: number; p95_ms: number | null };
 type Quality = {
-  latency: Percentile;
-  ttft: Percentile;
   failures: { bucket: FailureBucket; calls: number }[];
 };
 export type ModelUsage = {
@@ -118,28 +115,6 @@ function QualityDetail({
   return (
     <div className="quality-content">
       <div>
-        <h3>响应速度</h3>
-        <dl className="quality-percentiles">
-          {(
-            [
-              ["总耗时 P95", quality.latency],
-              ["流式首字延迟 P95", quality.ttft],
-            ] as const
-          ).map(([label, entry]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>
-                {entry.p95_ms === null ? "—" : formatLatency(entry.p95_ms)}
-              </dd>
-              <small>{number(entry.samples)} 个样本</small>
-            </div>
-          ))}
-        </dl>
-        <p className="muted quality-note">
-          按已上报耗时的用量记录统计；P95 表示约 95% 的样本在该时间内完成，或收到首字。
-        </p>
-      </div>
-      <div>
         <h3>
           失败分布 <span>{number(totalFailures)} 条</span>
         </h3>
@@ -152,7 +127,7 @@ function QualityDetail({
                   key={bucket}
                   type="button"
                   disabled={!count}
-                  title={count ? "查看该类失败明细" : undefined}
+                  title={count ? "查看此类失败的每日汇总" : undefined}
                   onClick={() => onFailure(bucket)}
                 >
                   <span>{failureLabels[bucket]}</span>
@@ -187,7 +162,7 @@ export function UsageQuality(props: {
     >
       <summary>
         <h2>质量诊断</h2>
-        <span>P95 耗时 · 失败分布</span>
+        <span>按 HTTP 状态分类</span>
       </summary>
       {open &&
         (props.validDates ? (

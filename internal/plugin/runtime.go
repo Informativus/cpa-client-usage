@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.17"
+const Version = "0.1.18"
 const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
@@ -79,7 +79,8 @@ func (r *Runtime) Configure(path, timezone string, retentionDays int) error {
 	if timezone == "" {
 		timezone = "Asia/Shanghai"
 	}
-	if _, err := time.LoadLocation(timezone); err != nil {
+	zone, err := time.LoadLocation(timezone)
+	if err != nil {
 		return errors.New("invalid timezone")
 	}
 	abs, err := filepath.Abs(path)
@@ -89,11 +90,10 @@ func (r *Runtime) Configure(path, timezone string, retentionDays int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.store != nil && r.path == abs {
-		r.timezone = timezone
 		r.store.ConfigureRetention(retentionDays)
 		return nil
 	}
-	s, err := usage.Open(abs)
+	s, err := usage.OpenDaily(abs, zone)
 	if err != nil {
 		return errors.New("cannot open statistics database; check path and permissions")
 	}
@@ -103,7 +103,7 @@ func (r *Runtime) Configure(path, timezone string, retentionDays int) error {
 	r.store = s
 	s.ConfigureRetention(retentionDays)
 	r.path = abs
-	r.timezone = timezone
+	r.timezone = s.Timezone()
 	return nil
 }
 
@@ -142,8 +142,8 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		}
 		fields := []map[string]any{
 			{"Name": "database_path", "Type": "string", "Default": "./data/client-usage.sqlite", "Description": "统计数据库路径；改动后使用新数据库，请保留原文件"},
-			{"Name": "timezone", "Type": "string", "Default": "Asia/Shanghai", "Description": "报表默认时区（IANA）"},
-			{"Name": "retention_days", "Type": "integer", "Default": 0, "Description": "明细保留天数，0 保留全部；启用后会定期删除过期明细"},
+			{"Name": "timezone", "Type": "string", "Default": "Asia/Shanghai", "Description": "新数据库按此时区汇总（IANA）；已有数据库使用原分组时区"},
+			{"Name": "retention_days", "Type": "integer", "Default": 0, "Description": "汇总保留天数，0 保留全部；正数定期清理较早的每日汇总"},
 		}
 		return map[string]any{"schema_version": 6, "metadata": map[string]any{"Name": "CPA Client Usage", "Version": Version, "Author": "XuPaoYe", "GitHubRepository": RepositoryURL, "Logo": LogoURL, "ConfigFields": fields}, "capabilities": map[string]bool{"usage_plugin": true, "management_api": true}}, nil
 	case "plugin.quiesce":
@@ -168,7 +168,7 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		for _, p := range []string{"health", "report", "events", "export"} {
 			routes = append(routes, map[string]string{"Method": "GET", "Path": base + "/" + p})
 		}
-		for _, p := range []string{"keys/sync", "keys/rename", "accounts/sync"} {
+		for _, p := range []string{"keys/sync", "keys/rename", "accounts/sync", "data/clear"} {
 			routes = append(routes, map[string]string{"Method": "POST", "Path": base + "/" + p})
 		}
 		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
@@ -233,6 +233,18 @@ func (r *Runtime) Handle(req Request) Response {
 			return errorResponse(413, "request too large")
 		}
 		switch path {
+		case "data/clear":
+			var input struct {
+				Confirm string `json:"confirm"`
+			}
+			if json.Unmarshal(req.Body, &input) != nil || input.Confirm != "clear-history" {
+				return errorResponse(400, "请明确确认清空全部历史统计")
+			}
+			removed, err := r.store.Clear()
+			if err != nil {
+				return errorResponse(500, "清空失败，请检查数据库状态后重试")
+			}
+			return jsonResponse(200, map[string]any{"ok": true, "deleted_records": removed})
 		case "keys/sync":
 			var p struct {
 				Keys []usage.KeyInput `json:"keys"`
@@ -287,7 +299,7 @@ func (r *Runtime) Handle(req Request) Response {
 		h["timezone"] = r.timezone
 		return jsonResponse(200, h)
 	}
-	f, err := usage.ParseFilter(req.Query, time.Now(), r.timezone)
+	f, err := usage.ParseDailyFilter(req.Query, time.Now(), r.timezone)
 	if err != nil {
 		return errorResponse(400, err.Error())
 	}
@@ -360,7 +372,7 @@ func (r *Runtime) Handle(req Request) Response {
 		data["options"] = choices
 		return jsonResponse(200, data)
 	case "events":
-		events, total, e := view.Events(f)
+		events, total, e := view.DailyRows(f)
 		if e != nil {
 			return errorResponse(500, "could not query events")
 		}
@@ -368,34 +380,29 @@ func (r *Runtime) Handle(req Request) Response {
 	case "export":
 		f.Limit = 10001
 		f.Offset = 0
-		events, total, e := view.Events(f)
+		events, total, e := view.DailyRows(f)
 		if e != nil {
 			return errorResponse(500, "could not export events")
 		}
 		if total > 10000 {
-			return errorResponse(413, "超过 10,000 条，请缩小日期范围或增加筛选后导出")
+			return errorResponse(413, "超过 10,000 行汇总，请缩小日期范围或增加筛选后导出")
 		}
 		var buf bytes.Buffer
 		buf.Write([]byte{0xef, 0xbb, 0xbf})
 		w := csv.NewWriter(&buf)
-		_ = w.Write([]string{"时间 UTC", "客户端备注", "脱敏 Key", "供应商", "模型", "账号", "结果", "输入 Token", "输出 Token", "推理 Token", "缓存读取 Token", "缓存创建 Token", "总 Token（宿主口径）", "耗时 ms", "执行 ID", "HTTP 状态码", "首字延迟 ms", "用量缺失", "流式", "用量不完整", "缓存读取待核对"})
-		for _, e := range events {
-			status, ttft := "", ""
-			if e.Status >= 100 && e.Status <= 599 {
-				status = strconv.Itoa(e.Status)
+		_ = w.Write([]string{"日期", "客户端备注", "脱敏 Key", "供应商", "模型", "账号", "用量记录", "失败记录", "输入 Token", "输出 Token", "推理 Token", "缓存读取 Token", "缓存创建 Token", "总 Token", "平均耗时 ms", "流式平均首字延迟 ms", "用量缺失记录", "用量不完整记录", "缓存读取待核对记录"})
+		for _, row := range events {
+			latency, ttft := "", ""
+			if row.AvgLatency != nil {
+				latency = csvDuration(*row.AvgLatency)
 			}
-			if e.Stream {
-				ttft = csvDuration(e.TTFT)
+			if row.AvgTTFT != nil {
+				ttft = csvDuration(*row.AvgTTFT)
 			}
-			row := []string{
-				e.Time, csvSafe(e.Client), csvSafe(e.Masked), csvSafe(e.Provider), csvSafe(e.Model),
-				csvSafe(e.Account), strconv.FormatBool(!e.Failed), fmt.Sprint(e.Input), fmt.Sprint(e.Output),
-				fmt.Sprint(e.Reasoning), fmt.Sprint(e.CacheRead), fmt.Sprint(e.CacheWrite), fmt.Sprint(e.Total),
-				csvDuration(e.Latency), csvSafe(e.ID), status, ttft,
-				strconv.FormatBool(e.MissingUsage), strconv.FormatBool(e.Stream),
-				strconv.FormatBool(e.IncompleteUsage), strconv.FormatBool(e.UncertainCacheRead),
-			}
-			_ = w.Write(row)
+			_ = w.Write([]string{row.Day, csvSafe(row.Client), csvSafe(row.Masked), csvSafe(row.Provider), csvSafe(row.Model), csvSafe(row.Account),
+				fmt.Sprint(row.Calls), fmt.Sprint(row.Failures), fmt.Sprint(row.Input), fmt.Sprint(row.Output), fmt.Sprint(row.Reasoning),
+				fmt.Sprint(row.CacheRead), fmt.Sprint(row.CacheWrite), fmt.Sprint(row.Total), latency, ttft,
+				fmt.Sprint(row.MissingUsage), fmt.Sprint(row.IncompleteUsage), fmt.Sprint(row.UncertainCacheRead)})
 		}
 		w.Flush()
 		return Response{200, http.Header{"Content-Type": {"text/csv; charset=utf-8"}, "Content-Disposition": {"attachment; filename=client-usage.csv"}, "Cache-Control": {"no-store"}}, buf.Bytes()}

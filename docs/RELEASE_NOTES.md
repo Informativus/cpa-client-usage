@@ -1,11 +1,8 @@
-CPA Client Usage v0.1.17
+CPA Client Usage v0.1.18
 
-- Remove the separate plugin password form. No management panel upgrade is required.
-- Follow CPA's documented trusted resource pattern: reuse the stock panel's saved management login on the same origin. Enable Remember password at the official CPA login, then open the plugin menu.
-- Refuse standalone resource navigation, logged-out sessions, mismatched server connections, and retired saved-login formats. The public static shell can load, but it cannot read statistics without CPA management authentication.
-- Recheck the current session before requests and after reading responses. Clear the plugin view on logout or a connection change; do not copy credentials to plugin storage or the database.
-- Preserve existing statistics, collection behavior and six-platform packaging.
+- Store daily usage totals instead of per-execution details. Group by client key, provider, model, account, and outcome. Keep daily trends, measured averages, failure categories, and CSV export of daily totals.
+- Migrate previously stored counts and token sums to database schema 3, preserving key identities and remarks. The migration checks totals before replacing the old tables and attempts to reclaim free SQLite pages. Back up the database if you need to retain individual execution detail or to roll back.
+- Clear all plugin usage history with the authenticated, confirmed **清空统计** action. Key and account remarks remain available, and subsequent usage starts a new history.
+- Reuse the official CPA usage feed and management authentication. No management panel upgrade is required.
 
-Unsaved and cross-origin official sessions do not expose a readable management key. The plugin shows a CPA login notice in those cases; it never asks for a second password or makes statistics public.
-
-Download the ZIP for your CPA server, verify checksums.txt, update the native plugin and restart CPA. Keep using your existing official management.html. The v0.1.16 panel-adapter release was canceled and is not required.
+Daily aggregation does not retain individual request details, hourly charts or exact P95. The statistics timezone is fixed for an existing daily database. Use the same configured database path when upgrading.

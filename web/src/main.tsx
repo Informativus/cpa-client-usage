@@ -6,6 +6,7 @@ import {
   dateInZone,
   daysBefore,
   downloadCSV,
+  clearStatistics,
   initBridge,
   hasBridge,
   panelSessionKey,
@@ -45,7 +46,7 @@ const usageTabs: { id: UsageView; label: string; short: string }[] = [
   { id: "providers", label: names.providers, short: "提供商" },
   { id: "models", label: names.models, short: "模型" },
   { id: "accounts", label: names.accounts, short: "账号" },
-  { id: "events", label: "用量明细", short: "明细" },
+  { id: "events", label: "每日汇总", short: "每日" },
 ];
 
 function UsageTabs({
@@ -126,6 +127,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       </>
     ),
     arrow: <path d="m9 5 7 7-7 7" />,
+    trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />,
     check: <path d="m5 12 4 4L19 6" />,
     edit: (
@@ -212,10 +214,13 @@ function App() {
   const [editing, setEditing] = useState<Group | null>(null),
     [newName, setNewName] = useState(""),
     [expanded, setExpanded] = useState<string | null>(null);
+  const [clearOpen, setClearOpen] = useState(false),
+    [clearError, setClearError] = useState("");
+  const clearDialog = useRef<HTMLDialogElement>(null);
+  const dataRevision = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const eventScroll = useRef<HTMLDivElement>(null);
   const filterQuery = query(filters);
-  const hourly = filters.start === filters.end;
   const validDates = Boolean(
     filters.start && filters.end && filters.start <= filters.end,
   );
@@ -223,6 +228,8 @@ function App() {
   const displayedPage = events ? Math.floor(events.offset / events.limit) : 0;
   const staleReport = Boolean(report && reportQuery !== filterQuery);
   const logout = () => {
+    dataRevision.current++;
+    setClearOpen(false);
     setKey("");
     setConnected(false);
     setReport(null);
@@ -339,6 +346,10 @@ function App() {
     return () => preference.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
+    if (clearOpen) clearDialog.current?.showModal();
+    else clearDialog.current?.close();
+  }, [clearOpen]);
+  useEffect(() => {
     if (editing) dialog.current?.showModal();
     else dialog.current?.close();
   }, [editing]);
@@ -350,42 +361,46 @@ function App() {
       return;
     }
     let active = true;
+    const revision = dataRevision.current;
+    const current = () => active && revision === dataRevision.current;
     const controller = new AbortController();
     setLoading(true);
     setError("");
     request<Report>(
       key,
-      "report?" + filterQuery + (hourly ? "&bucket=hour" : ""),
+      "report?" + filterQuery,
       "GET",
       undefined,
       controller.signal,
     )
       .then((value) => {
-        if (active) {
+        if (current()) {
           setReport(value);
           setReportQuery(filterQuery);
           setHealth(value.health);
         }
       })
       .catch((e) => {
-        if (!active || e.name === "AbortError") return;
+        if (!current() || e.name === "AbortError") return;
         setError(e.message);
         if (e instanceof APIError && e.status === 401) logout();
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (current()) setLoading(false);
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [connected, key, filterQuery, hourly, refresh, validDates]);
+  }, [connected, key, filterQuery, refresh, validDates]);
   useEffect(() => {
     if (!connected || view !== "events" || !validDates) {
       setEventsLoading(false);
       return;
     }
     let active = true;
+    const revision = dataRevision.current;
+    const current = () => active && revision === dataRevision.current;
     const controller = new AbortController();
     setEventsLoading(true);
     setEventsError("");
@@ -397,16 +412,16 @@ function App() {
       controller.signal,
     )
       .then((v) => {
-        if (active) setEventResult({ query: filterQuery, data: v });
+        if (current()) setEventResult({ query: filterQuery, data: v });
       })
       .catch((e) => {
-        if (active && e.name !== "AbortError") {
+        if (current() && e.name !== "AbortError") {
           setEventsError(e.message);
           if (e instanceof APIError && e.status === 401) logout();
         }
       })
       .finally(() => {
-        if (active) setEventsLoading(false);
+        if (current()) setEventsLoading(false);
       });
     return () => {
       active = false;
@@ -424,6 +439,31 @@ function App() {
   function update(field: keyof Filters, value: string) {
     changeFilters({ [field]: value });
     setSearch("");
+  }
+  async function clearHistory() {
+    setBusy(true);
+    setClearError("");
+    dataRevision.current++;
+    try {
+      const result = await clearStatistics();
+      setReport(null);
+      setReportQuery("");
+      setEventResult(null);
+      setExpanded(null);
+      setPage(0);
+      setClearOpen(false);
+      setNotice(
+        `已清空 ${number(result.deleted_records)} 条历史用量，Key 备注和配置已保留`,
+      );
+    } catch (error) {
+      setClearError(
+        error instanceof Error ? error.message : "清空失败，请稍后重试",
+      );
+      if (error instanceof APIError && error.status === 401) logout();
+    } finally {
+      setBusy(false);
+      setRefresh((v) => v + 1);
+    }
   }
   async function action(
     fn: () => Promise<unknown>,
@@ -738,7 +778,7 @@ function App() {
         />
         <section className="panel details">
           <div className="details-top">
-            <h2>用量明细</h2>
+            <h2>用量统计</h2>
             <div className="details-controls">
               <UsageTabs
                 view={view}
@@ -794,13 +834,25 @@ function App() {
                   onClick={() =>
                     action(
                       () => downloadCSV(key, filters),
-                      "CSV 已导出，包含当前筛选条件下的用量明细",
+                      "CSV 已导出，包含当前筛选条件下的每日汇总",
                       false,
                     )
                   }
                 >
                   <Icon name="download" size={15} />
                   <span>导出 CSV</span>
+                </button>
+                <button
+                  type="button"
+                  className="clear-history"
+                  disabled={busy || loading}
+                  onClick={() => {
+                    setClearError("");
+                    setClearOpen(true);
+                  }}
+                >
+                  <Icon name="trash" size={15} />
+                  <span>清空统计</span>
                 </button>
               </div>
             </div>
@@ -973,7 +1025,7 @@ function App() {
                                 </>
                               )}
                               <button onClick={() => drill(g)}>
-                                查看用量明细 <Icon name="arrow" size={14} />
+                                查看每日汇总 <Icon name="arrow" size={14} />
                               </button>
                             </div>
                           </div>
@@ -1000,84 +1052,53 @@ function App() {
                       className="table-scroll"
                       ref={eventScroll}
                       tabIndex={0}
-                      aria-label="用量明细表"
+                      aria-label="每日用量汇总"
                     >
                       <table>
                         <thead>
                           <tr>
-                            <th>时间</th>
+                            <th>日期</th>
                             <th>客户端 Key</th>
                             <th>提供商 / 模型</th>
                             <th>账号</th>
                             <th>总 Token</th>
                             <th>输入 / 输出</th>
-                            <th>耗时</th>
-                            <th>结果</th>
+                            <th>平均耗时</th>
+                            <th>记录 / 失败</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {events.items.map((e) => (
-                            <tr key={e.id}>
-                              <td className="mono">
-                                {formatLocalTime(e.time, filters.timezone)}
+                          {events.items.map((row, index) => (
+                            <tr key={index}>
+                              <td className="mono">{row.day}</td>
+                              <td>
+                                <strong>{row.client}</strong>
+                                <small className="mono">{row.masked}</small>
                               </td>
                               <td>
-                                <strong>{e.client}</strong>
-                                <small className="mono">{e.masked}</small>
+                                <strong>{row.model}</strong>
+                                <small>{row.provider}</small>
                               </td>
-                              <td>
-                                <strong>{e.model}</strong>
-                                <small>
-                                  {e.provider}
-                                  {e.alias ? " · 别名 " + e.alias : ""}
-                                </small>
-                                {e.response_model &&
-                                  e.response_model !== e.model && (
-                                    <small>返回：{e.response_model}</small>
-                                  )}
-                              </td>
-                              <td>{e.account}</td>
+                              <td>{row.account}</td>
                               <td
                                 className="strong"
-                                title={
-                                  e.missing_usage || e.incomplete_usage
-                                    ? "未上报有效总量"
-                                    : number(e.Total) + " Token"
-                                }
+                                title={number(row.total) + " Token"}
                               >
-                                {e.missing_usage ? (
-                                  <span className="muted">未报告</span>
-                                ) : e.incomplete_usage ? (
-                                  <span className="muted">总量缺失</span>
-                                ) : (
-                                  tokens(e.Total)
-                                )}
+                                {row.missing_usage + row.incomplete_usage ===
+                                  row.calls && row.total === 0
+                                  ? "未上报总量"
+                                  : tokens(row.total)}
                               </td>
                               <td>
-                                {tokens(e.Input)} / {tokens(e.Output)}
+                                {tokens(row.input)} / {tokens(row.output)}
                               </td>
                               <td>
-                                {e.latency_ms > 0
-                                  ? formatLatency(e.latency_ms)
-                                  : "—"}
-                                <small>
-                                  {e.stream ? "流式" : "非流式"}
-                                  {e.ttft_ms > 0
-                                    ? " · 首字 " + formatLatency(e.ttft_ms)
-                                    : ""}
-                                </small>
+                                {row.avg_latency_ms == null
+                                  ? "—"
+                                  : formatLatency(row.avg_latency_ms)}
                               </td>
                               <td>
-                                <span
-                                  className={
-                                    "status " +
-                                    (e.failed ? "failed" : "success")
-                                  }
-                                >
-                                  {e.failed
-                                    ? "失败" + (e.status ? " " + e.status : "")
-                                    : "成功"}
-                                </span>
+                                {number(row.calls)} / {number(row.failures)}
                               </td>
                             </tr>
                           ))}
@@ -1103,7 +1124,8 @@ function App() {
                       "正在读取用量明细…"
                     ) : events ? (
                       <>
-                        共 {number(events.total)} 条 · 第 {displayedPage + 1} /{" "}
+                        共 {number(events.total)} 行汇总 · 第{" "}
+                        {displayedPage + 1} /{" "}
                         {Math.max(1, Math.ceil(events.total / events.limit))} 页
                       </>
                     ) : (
@@ -1146,7 +1168,8 @@ function App() {
           按用量记录统计，包含重试、账号切换与附加模型用量，不等同于客户端请求数。
           总 Token 以 CPA
           上报值为准，缓存和推理可能已计入输入或输出，请勿重复相加。
-          仅统计本插件启用后在当前 CPA
+          按日期、客户端
+          Key、提供商、模型及账号保存汇总。仅统计本插件启用后在当前 CPA
           成功入库的用量，不代表账号全部消耗或剩余额度。
         </p>
         {totals && totals.missing_usage > 0 && (
@@ -1171,10 +1194,58 @@ function App() {
         )}
         {(health?.retention_days ?? 0) > 0 && (
           <p>
-            仅保留最近 {health?.retention_days} 天明细，过期用量不计入统计。
+            仅保留最近 {health?.retention_days} 天的汇总，过期用量不计入统计。
           </p>
         )}
       </section>
+      <dialog
+        ref={clearDialog}
+        className="name-dialog"
+        aria-labelledby="clear-history-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+          else setClearOpen(false);
+        }}
+      >
+        <div className="panel-heading">
+          <h2 id="clear-history-title">清空统计数据</h2>
+          <button
+            type="button"
+            aria-label="关闭清空确认"
+            disabled={busy}
+            onClick={() => setClearOpen(false)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <p>
+          将删除本插件全部历史用量、趋势和明细，包括当前筛选范围之外的数据。Key
+          备注和配置会保留。
+        </p>
+        <p className="fineprint">此操作无法撤销，清空后从新的用量开始统计。</p>
+        {clearError && (
+          <p className="error-text" role="alert">
+            {clearError}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setClearOpen(false)}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="danger-button"
+            disabled={busy}
+            onClick={() => void clearHistory()}
+          >
+            {busy ? "正在清空…" : "清空全部统计"}
+          </button>
+        </div>
+      </dialog>
       <dialog
         ref={dialog}
         className="name-dialog"

@@ -22,15 +22,20 @@ import (
 
 type Store struct {
 	*ReadView
-	db         *sql.DB
-	reader     *sql.DB
-	secret     []byte
-	mu         sync.Mutex
-	errors     atomic.Int64
-	accepted   atomic.Int64
-	duplicates atomic.Int64
-	opened     time.Time
-	retention  retentionWorker
+	db                 *sql.DB
+	reader             *sql.DB
+	secret             []byte
+	mu                 sync.Mutex
+	errors             atomic.Int64
+	accepted           atomic.Int64
+	duplicates         atomic.Int64
+	clearedBefore      atomic.Int64
+	ignoredBeforeClear atomic.Int64
+	opened             time.Time
+	retention          retentionWorker
+	dailyZone          *time.Location
+	replayFloor        int64
+	clock              func() time.Time
 }
 
 type queryRunner interface {
@@ -40,7 +45,8 @@ type queryRunner interface {
 
 // ReadView runs report queries on the reader pool or within one read transaction.
 type ReadView struct {
-	db queryRunner
+	db    queryRunner
+	daily bool
 }
 
 func sqliteFileURL(path string) *url.URL {
@@ -51,7 +57,12 @@ func sqliteFileURL(path string) *url.URL {
 	return &url.URL{Scheme: "file", Path: path}
 }
 
-func Open(path string) (*Store, error) {
+func Open(path string) (*Store, error) { return open(path, nil) }
+
+// OpenDaily opens the compact history used by the plugin and migrates earlier databases.
+func OpenDaily(path string, zone *time.Location) (*Store, error) { return open(path, zone) }
+func (s *Store) Timezone() string                                { return s.dailyZone.String() }
+func open(path string, zone *time.Location) (*Store, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -80,8 +91,19 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, opened: time.Now().UTC()}
-	if err = s.migrate(); err != nil {
+	s := &Store{db: db, opened: time.Now().UTC(), clock: time.Now}
+	if zone == nil {
+		err = s.migrate()
+	} else {
+		var converted bool
+		converted, err = s.migrateDaily(zone)
+		if err == nil && converted {
+			// A failed VACUUM leaves the committed statistics valid and old pages reusable.
+			_, _ = db.Exec("VACUUM")
+			_, _ = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		}
+	}
+	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -104,7 +126,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	s.reader = reader
-	s.ReadView = &ReadView{db: reader}
+	s.ReadView = &ReadView{db: reader, daily: zone != nil}
 	return s, nil
 }
 
@@ -155,6 +177,14 @@ PRAGMA user_version=2;`); err != nil {
 	if len(secret) != 32 {
 		return errors.New("invalid database identity secret")
 	}
+	var cutoff int64
+	if err = tx.QueryRow("SELECT value FROM metadata WHERE key='cleared_before'").Scan(&cutoff); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if cutoff < 0 {
+		return errors.New("invalid history reset boundary")
+	}
+	s.clearedBefore.Store(cutoff)
 	s.secret = secret
 	return tx.Commit()
 }
@@ -248,6 +278,11 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if cutoff := s.clearedBefore.Load(); cutoff > 0 && r.RequestedAt.UnixNano() <= cutoff {
+		s.ignoredBeforeClear.Add(1)
+		return false, nil
+	}
+
 	tx, e := s.db.Begin()
 	if e != nil {
 		return false, e
@@ -261,6 +296,46 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 	if e != nil {
 		return false, e
 	}
+	if s.dailyZone != nil {
+		at := r.RequestedAt.UnixMilli()
+		observedAt := s.clock()
+		result, e := tx.Exec("INSERT INTO recent_executions(id,at) VALUES(?,?) ON CONFLICT DO NOTHING", executionFingerprint(r.RequestID), observedAt.UnixMilli())
+		if e != nil {
+			return false, e
+		}
+		n, e := result.RowsAffected()
+		if e != nil {
+			return false, e
+		}
+		if n == 0 {
+			s.duplicates.Add(1)
+			return false, nil
+		}
+		effectiveTTFT := ttft
+		if !r.Stream {
+			effectiveTTFT = 0
+		}
+		_, e = tx.Exec(dailyUpsert, dayStart(r.RequestedAt, s.dailyZone).UnixMilli(), client, provider, model, account, generate, r.Failed, statusClass(r.Failed, r.Failure.StatusCode), at,
+			r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens,
+			missing, r.Detail.TotalTokens == 0 && !missing, !cacheReadReported && cacheRead > 0 && r.Detail.CacheCreationTokens > 0,
+			latency, latency > 0, effectiveTTFT, effectiveTTFT > 0)
+		if e != nil {
+			return false, e
+		}
+		if e = touchClient(tx, client, at); e != nil {
+			return false, e
+		}
+		floor, e := s.advanceReplayWindow(tx, observedAt)
+		if e != nil {
+			return false, e
+		}
+		if e = tx.Commit(); e != nil {
+			return false, e
+		}
+		s.replayFloor = floor
+		s.accepted.Add(1)
+		return true, nil
+	}
 	result, e := tx.Exec(`INSERT INTO events(id,trace_id,at,client_id,provider,executor,model,alias,response_model,account_id,auth_type,generate,stream,failed,status,latency_ms,ttft_ms,input,output,reasoning,cache_read,cache_write,total,missing_usage,cache_read_reported) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, r.RequestID, clean(r.TraceID, 100), r.RequestedAt.UnixMilli(), client, provider, clean(r.ExecutorType, 120), model, clean(r.Alias, 300), clean(r.ResponseModel, 300), account, clean(r.AuthType, 80), generate, r.Stream, r.Failed, r.Failure.StatusCode, latency, ttft, r.Detail.InputTokens, r.Detail.OutputTokens, r.Detail.ReasoningTokens, cacheRead, r.Detail.CacheCreationTokens, r.Detail.TotalTokens, missing, cacheReadReported)
 	if e != nil {
 		return false, e
@@ -270,7 +345,7 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 		return false, e
 	}
 	if n > 0 {
-		_, e = tx.Exec("UPDATE clients SET first_seen=CASE WHEN first_seen=0 THEN ? ELSE MIN(first_seen,?) END,last_seen=MAX(last_seen,?) WHERE id=?", r.RequestedAt.UnixMilli(), r.RequestedAt.UnixMilli(), r.RequestedAt.UnixMilli(), client)
+		e = touchClient(tx, client, r.RequestedAt.UnixMilli())
 		if e != nil {
 			return false, e
 		}
@@ -284,6 +359,11 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 		s.duplicates.Add(1)
 	}
 	return n > 0, nil
+}
+
+func touchClient(tx *sql.Tx, client string, at int64) error {
+	_, err := tx.Exec("UPDATE clients SET first_seen=CASE WHEN first_seen=0 THEN ? ELSE MIN(first_seen,?) END,last_seen=MAX(last_seen,?) WHERE id=?", at, at, at, client)
+	return err
 }
 
 type KeyInput struct {
@@ -382,9 +462,9 @@ func (s *Store) SyncAccounts(entries []AccountInput) error {
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.17", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.18", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
-		"ingest_errors_since_start": s.errors.Load(), "storage": "SQLite WAL / synchronous FULL",
+		"ingest_errors_since_start": s.errors.Load(), "ignored_before_clear_since_start": s.ignoredBeforeClear.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,
 		"retention_days": s.retention.days.Load(), "pruned_since_start": s.retention.pruned.Load(),
 		"retention_errors_since_start": s.retention.errors.Load(),
@@ -397,7 +477,7 @@ func (s *Store) Snapshot() (*ReadView, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return &ReadView{db: tx}, func() { _ = tx.Rollback() }, nil
+	return &ReadView{db: tx, daily: s.ReadView.daily}, func() { _ = tx.Rollback() }, nil
 }
 
 func where(f Filter) (string, []any) {
@@ -431,10 +511,22 @@ const aggregate = `COUNT(*),COALESCE(SUM(e.failed),0),COALESCE(SUM(e.input),0),C
 func totalsTargets(t *Totals) []any {
 	return []any{&t.Calls, &t.Failures, &t.Input, &t.Output, &t.Reasoning, &t.CacheRead, &t.CacheWrite, &t.Total, &t.MissingUsage, &t.IncompleteUsage, &t.UncertainCacheRead, &t.AvgLatency, &t.AvgTTFT}
 }
+func (s *ReadView) source() string {
+	if s.daily {
+		return "daily_usage e"
+	}
+	return "events e"
+}
+func (s *ReadView) aggregate() string {
+	if s.daily {
+		return dailyAggregate
+	}
+	return aggregate
+}
 func (s *ReadView) Summary(f Filter) (Totals, error) {
 	w, a := where(f)
 	var t Totals
-	err := s.db.QueryRow("SELECT "+aggregate+" FROM events e"+w, a...).Scan(totalsTargets(&t)...)
+	err := s.db.QueryRow("SELECT "+s.aggregate()+" FROM "+s.source()+w, a...).Scan(totalsTargets(&t)...)
 	return t, err
 }
 
@@ -453,7 +545,15 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 		return nil, errors.New("invalid dimension")
 	}
 	w, a := where(f)
-	rows, err := s.db.Query("SELECT e."+column+",MAX(e.at),"+aggregate+" FROM events e"+w+" GROUP BY e."+column+" ORDER BY SUM(e.total) DESC,e."+column, a...)
+	nameSQL := ""
+	if dimension == "accounts" {
+		nameSQL = ",COALESCE((SELECT a.name FROM accounts a WHERE a.id=e.account_id),e.account_id)"
+	}
+	last := "e.at"
+	if s.daily {
+		last = "e.last_at"
+	}
+	rows, err := s.db.Query("SELECT e."+column+",MAX("+last+"),"+s.aggregate()+nameSQL+" FROM "+s.source()+w+" GROUP BY e."+column+" ORDER BY SUM(e.total) DESC,e."+column, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -462,11 +562,16 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 		var g Group
 		var last int64
 		targets := append([]any{&g.ID, &last}, totalsTargets(&g.Totals)...)
+		if dimension == "accounts" {
+			targets = append(targets, &g.Name)
+		}
 		if err = rows.Scan(targets...); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		g.Name = g.ID
+		if dimension != "accounts" {
+			g.Name = g.ID
+		}
 		g.LastUsed = time.UnixMilli(last).UTC().Format(time.RFC3339Nano)
 		groups = append(groups, g)
 	}
@@ -513,10 +618,6 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 		if err = meta.Err(); err != nil {
 			return nil, err
 		}
-	} else if dimension == "accounts" {
-		for i := range groups {
-			_ = s.db.QueryRow("SELECT name FROM accounts WHERE id=?", groups[i].ID).Scan(&groups[i].Name)
-		}
 	}
 	return groups, nil
 }
@@ -530,7 +631,12 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	w, a := where(f)
 	// Aggregate on the UTC minute first, then map through the actual IANA zone in Go.
 	// This supports DST and non-integer-hour offsets without SQLite timezone globals.
-	rows, err := s.db.Query("SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM events e"+w+" GROUP BY e.at/60000 ORDER BY e.at/60000", a...)
+	statement := "SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM events e" + w + " GROUP BY e.at/60000 ORDER BY e.at/60000"
+	if s.daily {
+		f.Bucket = "day"
+		statement = "SELECT e.at,SUM(e.calls),SUM(e.failed*e.calls),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.total) FROM daily_usage e" + w + " GROUP BY e.at ORDER BY e.at"
+	}
+	rows, err := s.db.Query(statement, a...)
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument('cpa')
 parser.add_argument('library')
 parser.add_argument('--panel')
+parser.add_argument('--no-official-queue', action='store_true', help='Verify the plugin also records usage with the CPA queue disabled')
 parser.add_argument('--keep',help='Use this working directory and keep the test server running for browser checks')
 args=parser.parse_args()
 
@@ -71,7 +72,7 @@ oauth:
   auth-dir: {json.dumps(str(root/'auths'))}
 observability:
   usage:
-    usage-statistics-enabled: true
+    usage-statistics-enabled: {'false' if args.no_official_queue else 'true'}
     redis-usage-queue-retention-seconds: 3600
 access:
   api-keys: {json.dumps(keys)}
@@ -124,7 +125,12 @@ plugins:
             except OSError:pass
             time.sleep(.1)
         else:raise RuntimeError('plugin did not become ready')
-        assert http('/v0/management/plugins/client-usage/report',token='')[0]==401
+        for endpoint,body in [('health',None),('report',None),('events',None),('export',None),('report?section=quality',None),('keys/sync',{}),('keys/rename',{}),('accounts/sync',{}),('data/clear',{'confirm':'clear-history'})]:
+            for credential in ('', 'synthetic-invalid-management', keys[0]):
+                assert http('/v0/management/plugins/client-usage/'+endpoint,body,token=credential)[0]==401, endpoint
+                # CPA bans consecutive authentication failures; a valid health check resets the test IP.
+                assert http('/v0/management/plugins/client-usage/health')[0]==200
+        print('PASS: all read, export, metadata and clear endpoints reject anonymous/wrong-key access',flush=True)
         status,shell=http('/v0/resource/plugins/client-usage/dashboard',token='');assert status==200 and keys[0].encode() not in shell
         status,raw=http('/v8/management/plugins');assert status==200 and b'client-usage' in raw
         status,_=http('/v0/management/plugins/client-usage/keys/sync',{'keys':[{'key':keys[0],'name':'超超'},{'key':keys[1],'name':'倚倚'},{'key':keys[2],'name':'凯凯'}]});assert status==200
@@ -154,29 +160,31 @@ plugins:
         assert report['totals']['calls']==6 and report['totals']['total']==790 and report['totals']['failures']==1 and report['totals']['missing_usage']==1,report['totals']
         status,body=http('/v0/management/plugins/client-usage/report?section=quality')
         quality=json.loads(body)
-        assert status==200 and quality['latency']['samples']>0 and quality['latency']['p95_ms']>0,quality
+        assert status==200 and report['totals']['avg_latency_ms']>0,quality
         assert sum(group['calls'] for group in quality['failures'])==1,quality
         client=next(row['id'] for row in report['clients'] if row['name']=='超超')
         status,body=http('/v0/management/plugins/client-usage/report?section=client_models&client='+client)
         models=json.loads(body)
         assert status==200 and {row['provider']:row['total'] for row in models}=={'codex':300,'gemini':340},models
         assert http('/v0/management/plugins/client-usage/export')[0]==200
-        # Consume only the isolated fixture server's official queue and compare it
-        # with the separately persisted plugin ledger, execution by execution.
+        # Read the isolated CPA queue once. Compare each token field against
+        # the plugin's daily rollups, without matching or storing execution IDs.
         status, queue_body = http('/v8/management/observability/usage/queue?count=100')
         assert status == 200
         queued = json.loads(queue_body)
-        status, events_body = http('/v0/management/plugins/client-usage/events?limit=100')
+        status, day_body = http('/v0/management/plugins/client-usage/events?limit=100')
         assert status == 200
-        events_reply = json.loads(events_body)
-        records = events_reply['items']
-        assert len(queued) == len(records) == 6, (len(queued), len(records))
-        events = {event['id']: event for event in records}
-        for raw in queued:
-            event = events[raw['execution_id']]
-            for official_field, plugin_field in [('input_tokens','Input'), ('output_tokens','Output'), ('reasoning_tokens','Reasoning'), ('cache_read_tokens','CacheRead'), ('cache_creation_tokens','CacheWrite'), ('total_tokens','Total')]:
-                assert raw['tokens'][official_field] == event[plugin_field], (official_field, raw['tokens'][official_field], event[plugin_field])
-        assert sum(row['tokens']['total_tokens'] for row in queued) == report['totals']['total'] == 790
+        rows = json.loads(day_body)['items']
+        assert sum(row['calls'] for row in rows) == 6
+        assert len(rows) < 6 and all('id' not in row for row in rows)
+        if args.no_official_queue:
+            assert queued == []
+        else:
+            assert len(queued) == 6
+            for official_field, plugin_field in [('input_tokens','input'), ('output_tokens','output'), ('reasoning_tokens','reasoning'), ('cache_read_tokens','cache_read'), ('cache_creation_tokens','cache_write'), ('total_tokens','total')]:
+                expected = sum(row['tokens'][official_field] for row in queued)
+                assert sum(row[plugin_field] for row in rows) == report['totals'][plugin_field] == expected
+        assert report['totals']['total'] == 790
         assert sum(group['total'] for group in report['clients']) == 790
         assert sum(group['total'] for group in report['providers']) == 790
         assert sum(group['total'] for group in report['models']) == 790
@@ -185,9 +193,28 @@ plugins:
         assert json.loads(empty_queue) == []
         _, persisted = http('/v0/management/plugins/client-usage/report')
         assert json.loads(persisted)['totals']['total'] == 790
-        print('PASS: official queue vs plugin ledger: all 6 executions and 6 token fields match; Key/provider/model/account sums equal 790; official queue is consumed while plugin history persists',flush=True)
+        if args.no_official_queue:
+            print('PASS: plugin preserves all six executions with the official queue disabled',flush=True)
+        else:
+            print('PASS: official queue vs daily summaries: 6 executions and all 6 summed token fields match; official queue is consumed while plugin history persists',flush=True)
         assert report['totals']['incomplete_usage']==0 and report['totals']['uncertain_cache_read']==0
         print('PASS: actual CPA registration/authentication; two client keys; Codex/Gemini non-stream and SSE; failure/missing usage; CSV; exact total 790 Token',flush=True)
+        if not args.keep:
+            assert http('/v0/management/plugins/client-usage/data/clear', {})[0]==400
+            status,reset=http('/v0/management/plugins/client-usage/data/clear',{'confirm':'clear-history'})
+            assert status==200 and json.loads(reset)['deleted_records']==6
+            _,empty=http('/v0/management/plugins/client-usage/report')
+            assert json.loads(empty)['totals']['calls']==0
+            # A new official execution after clearing must count exactly once.
+            status,_=http('/v1/chat/completions',{'model':'codex-test','messages':[{'role':'user','content':'after clear'}]},keys[0])
+            assert status==200
+            for _ in range(60):
+                _,fresh=http('/v0/management/plugins/client-usage/report')
+                if json.loads(fresh)['totals']['calls']==1:break
+                time.sleep(.1)
+            assert json.loads(fresh)['totals']['calls']==1 and json.loads(fresh)['totals']['total']==150
+            assert any(g['name']=='超超' for g in json.loads(fresh)['clients'])
+            print('PASS: authenticated clear requires confirmation, removes all six records, preserves remarks, and counts the next official execution once',flush=True)
         if args.keep:
             info={'url':base,'dashboard':base+'/v0/resource/plugins/client-usage/dashboard','management_key':key,'keys':keys,'port':port,'pid':proc.pid}
             info_path=root/'browser-test.json';info_path.write_text(json.dumps(info));info_path.chmod(0o600)

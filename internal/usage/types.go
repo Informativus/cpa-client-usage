@@ -192,3 +192,40 @@ func clean(s string, max int) string {
 	}
 	return s
 }
+
+// ParseDailyFilter accepts calendar dates in the database's reporting zone.
+func ParseDailyFilter(q url.Values, now time.Time, zone string) (Filter, error) {
+	for _, name := range []string{"start", "end"} {
+		if value := q.Get(name); value != "" && len(value) != len("2006-01-02") {
+			return Filter{}, errors.New("daily statistics require calendar dates (YYYY-MM-DD)")
+		}
+	}
+	if requested := q.Get("timezone"); requested != "" && requested != zone {
+		return Filter{}, errors.New("daily statistics use the database timezone")
+	}
+	filter, err := ParseFilter(q, now, zone)
+	filter.Bucket = "day"
+	if err == nil {
+		loc, loadErr := time.LoadLocation(zone)
+		if loadErr != nil {
+			return Filter{}, loadErr
+		}
+		for _, bound := range []struct {
+			name   string
+			target *time.Time
+			offset int
+		}{
+			{"start", &filter.Start, 0}, {"end", &filter.End, 1},
+		} {
+			if text := q.Get(bound.name); text != "" {
+				parsed, dateErr := time.Parse("2006-01-02", text)
+				if dateErr != nil {
+					return Filter{}, dateErr
+				}
+				noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day()+bound.offset, 12, 0, 0, 0, loc)
+				*bound.target = dayStart(noon, loc)
+			}
+		}
+	}
+	return filter, err
+}

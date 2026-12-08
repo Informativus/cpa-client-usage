@@ -1293,3 +1293,18 @@ td small {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-hover);
 }
+
+.table-actions .clear-history {
+  color: var(--text-secondary);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+.danger-button {
+  color: var(--bg-primary);
+  background: var(--error-color);
+  border-color: var(--error-color);
+}

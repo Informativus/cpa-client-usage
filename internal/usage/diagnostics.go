@@ -46,13 +46,15 @@ func (s *ReadView) percentile(filter Filter, streamOnly bool) (Percentile, error
 		metric = "e.ttft_ms"
 		condition = " AND e.stream=1 AND e.ttft_ms>0"
 	}
-	// Nearest rank: ceil(0.95*n), using integer arithmetic.
-	statement := `WITH ranked AS (
-		SELECT ` + metric + ` AS ms, ROW_NUMBER() OVER (ORDER BY ` + metric + `) AS rank,
-			COUNT(*) OVER () AS samples
-		FROM events e` + clause + condition + `
-	)
-	SELECT ms,samples FROM ranked WHERE rank=(95*samples+99)/100`
+	// Nearest rank from the upper tail: n-ceil(.95*n)=floor(n/20).
+	// Keeping only the top five percent avoids ranking/materializing every row.
+	statement := `WITH sample_count AS (
+  SELECT COUNT(*) AS n FROM events e` + clause + condition + `
+ )
+ SELECT ` + metric + `,(SELECT n FROM sample_count)
+ FROM events e` + clause + condition + `
+ ORDER BY ` + metric + ` DESC LIMIT 1 OFFSET (SELECT n/20 FROM sample_count)`
+	args = append(append([]any{}, args...), args...)
 	var result Percentile
 	err := s.db.QueryRow(statement, args...).Scan(&result.P95MS, &result.Samples)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -64,15 +66,20 @@ func (s *ReadView) percentile(filter Filter, streamOnly bool) (Percentile, error
 func (s *ReadView) Quality(filter Filter) (Quality, error) {
 	quality := Quality{Failures: []FailureGroup{}}
 	var err error
-	if quality.Latency, err = s.percentile(filter, false); err != nil {
-		return quality, err
-	}
-	if quality.TTFT, err = s.percentile(filter, true); err != nil {
-		return quality, err
+	if !s.daily {
+		if quality.Latency, err = s.percentile(filter, false); err != nil {
+			return quality, err
+		}
+		if quality.TTFT, err = s.percentile(filter, true); err != nil {
+			return quality, err
+		}
 	}
 	clause, args := where(filter)
-	rows, err := s.db.Query(`SELECT `+failureBucketSQL+` AS bucket,COUNT(*)
-		FROM events e`+clause+` AND e.failed=1 GROUP BY bucket ORDER BY COUNT(*) DESC,bucket`, args...)
+	calls := "COUNT(*)"
+	if s.daily {
+		calls = "SUM(e.calls)"
+	}
+	rows, err := s.db.Query("SELECT "+failureBucketSQL+" AS bucket,"+calls+" AS calls FROM "+s.source()+clause+" AND e.failed=1 GROUP BY bucket ORDER BY calls DESC,bucket", args...)
 	if err != nil {
 		return quality, err
 	}
@@ -99,9 +106,12 @@ func (s *ReadView) TopClientModels(filter Filter) ([]ModelUsage, error) {
 		return nil, errors.New("client filter required")
 	}
 	clause, args := where(filter)
-	rows, err := s.db.Query(`SELECT e.provider,e.model,COUNT(*),SUM(e.total)
-		FROM events e`+clause+` GROUP BY e.provider,e.model
-		ORDER BY SUM(e.total) DESC,COUNT(*) DESC,e.provider,e.model LIMIT 5`, args...)
+	calls := "COUNT(*)"
+	if s.daily {
+		calls = "SUM(e.calls)"
+	}
+	rows, err := s.db.Query("SELECT e.provider,e.model,"+calls+" AS calls,SUM(e.total) FROM "+s.source()+clause+
+		" GROUP BY e.provider,e.model ORDER BY SUM(e.total) DESC,calls DESC,e.provider,e.model LIMIT 5", args...)
 	if err != nil {
 		return nil, err
 	}

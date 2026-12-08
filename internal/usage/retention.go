@@ -57,6 +57,23 @@ func (s *Store) ConfigureRetention(days int) {
 func (s *Store) pruneBatch(ctx context.Context, cutoff time.Time) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.dailyZone != nil {
+		// Retain complete calendar days and report the number of expired executions.
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback()
+		bound := dayStart(cutoff, s.dailyZone).UnixMilli()
+		var count int64
+		if err = tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(calls),0) FROM daily_usage WHERE at<?", bound).Scan(&count); err != nil {
+			return 0, err
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM daily_usage WHERE at<?", bound); err != nil {
+			return 0, err
+		}
+		return count, tx.Commit()
+	}
 	result, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE id IN (
 		SELECT id FROM events WHERE at<? ORDER BY at LIMIT ?
 	)`, cutoff.UnixMilli(), retentionBatch)
@@ -76,7 +93,7 @@ func (s *Store) pruneExpired(ctx context.Context, cutoff time.Time) {
 			return
 		}
 		s.retention.pruned.Add(removed)
-		if removed < retentionBatch {
+		if s.dailyZone != nil || removed < retentionBatch {
 			return
 		}
 		// Let ingestion acquire the writer between cleanup batches.

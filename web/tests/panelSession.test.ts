@@ -116,7 +116,8 @@ test("requests stop when the parent logs out and late responses cannot restore o
     value: location,
     configurable: true,
   });
-  const { panelSessionKey, request, APIError } = await import("../src/api");
+  const { panelSessionKey, request, clearStatistics, APIError } =
+    await import("../src/api");
   let calls = 0;
   let finish: (r: Response) => void = () => {};
   Object.defineProperty(globalThis, "fetch", {
@@ -147,4 +148,9 @@ test("requests stop when the parent logs out and late responses cannot restore o
   parent.location.hash = "#/plugin-pages/client-usage/0";
   Object.defineProperty(frame, "parent", { value: frame });
   assert.equal(panelSessionKey(), null);
+  await assert.rejects(
+    clearStatistics(),
+    (e: Error) => e instanceof APIError && e.status === 403,
+  );
+  assert.equal(calls, 1);
 });
