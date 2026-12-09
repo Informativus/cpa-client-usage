@@ -75,9 +75,9 @@ func costAggregate(daily bool) string {
 	if daily {
 		quality, calls = `e.uncertain=0 AND e.incomplete=0`, `e.calls`
 	}
-	valid := providerSemanticsSQL + `='inclusive' AND e.missing_usage=0 AND ` + quality + ` AND e.total=e.input+e.output AND e.cache_read<=e.input AND e.reasoning<=e.output AND p.provider IS NOT NULL AND (e.input=e.cache_read OR p.input IS NOT NULL) AND (e.cache_read=0 OR p.cached IS NOT NULL) AND (e.cache_write=0 OR p.cache_write IS NOT NULL) AND (e.output=0 OR p.output IS NOT NULL)`
+	valid := providerSemanticsSQL + `='inclusive' AND e.missing_usage<` + calls + ` AND ` + quality + ` AND e.total=e.input+e.output AND e.cache_read<=e.input AND e.reasoning<=e.output AND p.provider IS NOT NULL AND (e.input=e.cache_read OR p.input IS NOT NULL) AND (e.cache_read=0 OR p.cached IS NOT NULL) AND (e.cache_write=0 OR p.cache_write IS NOT NULL) AND (e.output=0 OR p.output IS NOT NULL)`
 	value := `((e.input-e.cache_read)*COALESCE(p.input,0.0)+e.cache_read*COALESCE(p.cached,0.0)+e.cache_write*COALESCE(p.cache_write,0.0)+e.output*COALESCE(p.output,0.0))/1000000.0`
-	// A compact row may represent multiple callbacks. If its counters are flagged,
-	// conservatively exclude the entire row, since their individual usage is gone.
-	return `,SUM(CASE WHEN ` + valid + ` THEN ` + value + ` END),COALESCE(SUM(CASE WHEN ` + valid + ` THEN 0 ELSE ` + calls + ` END),0)`
+	// Missing callbacks add no tokens: charge the other callbacks in a compact
+	// row, but count the missing ones as unknown. Other flags affect the whole row.
+	return `,SUM(CASE WHEN ` + valid + ` THEN ` + value + ` END),COALESCE(SUM(CASE WHEN ` + valid + ` THEN e.missing_usage ELSE ` + calls + ` END),0)`
 }
