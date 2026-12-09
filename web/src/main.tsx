@@ -42,10 +42,13 @@ import { Select } from "./components/ui/Select";
 import { DateRangePicker } from "./components/ui/DateRangePicker";
 import {
   allTotalsMissing,
+  costCoverage,
+  formatCost,
   formatPercent,
   formatTokens,
   type TokenUnit,
 } from "./format";
+import { PriceEditor } from "./PriceEditor";
 import { ProviderShare, UsageTrend } from "./UsageCharts";
 import {
   ClientModels,
@@ -919,6 +922,11 @@ function App() {
           {[
             [t("总 Token"), totalFormatted, totalCaption],
             [
+              t("预估费用"),
+              formatCost(totals?.cost_usd),
+              totals ? costCoverage(totals.unknown_cost_calls, totals.calls) || t("按当前模型价格估算") : "",
+            ],
+            [
               t("用量记录"),
               totals ? number(totals.calls) : "—",
               t("含重试与附加模型用量"),
@@ -1120,6 +1128,7 @@ function App() {
                       <span>#</span>
                       <span>{names[view]}</span>
                       <span>{t("总 Token")}</span>
+                      <span>{t("费用")}</span>
                       <span>{t("记录数")}</span>
                       <span />
                     </div>
@@ -1170,6 +1179,10 @@ function App() {
                               <span className="rank-bar" aria-hidden="true">
                                 <i style={{ width: share + "%" }} />
                               </span>
+                            </span>
+                            <span className="rank-cost">
+                              {formatCost(g.cost_usd)}
+                              {g.unknown_cost_calls > 0 && <small>{costCoverage(g.unknown_cost_calls, g.calls)}</small>}
                             </span>
                             <span className="rank-calls">
                               {number(g.calls)} {t("条")}{" "}
@@ -1313,6 +1326,7 @@ function App() {
                             <th>{t("提供商 / 模型")}</th>
                             <th>{t("账号")}</th>
                             <th>{t("总 Token")}</th>
+                            <th>{t("费用")}</th>
                             <th>{t("输入 / 输出")}</th>
                             <th>{t("平均耗时")}</th>
                             <th>{t("记录 / 失败")}</th>
@@ -1351,6 +1365,10 @@ function App() {
                                 {allTotalsMissing(row.calls, row.total)
                                   ? t("未上报总量")
                                   : tokens(row.total)}
+                              </td>
+                              <td>
+                                {formatCost(row.cost_usd)}
+                                {row.unknown_cost_calls > 0 && <small>{costCoverage(row.unknown_cost_calls, row.calls)}</small>}
                               </td>
                               <td>
                                 {tokens(row.input)} / {tokens(row.output)}
@@ -1429,6 +1447,7 @@ function App() {
             )}
           </div>
         </section>
+        {connected && <PriceEditor key={key} managementKey={key} onSaved={() => setRefresh(n => n + 1)} />}
       </div>
       <section className="reading-note" aria-labelledby="reading-note-title">
         <strong id="reading-note-title">{t("统计口径")}</strong>

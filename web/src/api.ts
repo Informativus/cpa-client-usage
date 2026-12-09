@@ -3,7 +3,17 @@ import { readSavedPanelLogin } from "./panelSession";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
+export type ModelPrice = {
+  provider: string;
+  model: string;
+  input: number | null;
+  cached: number | null;
+  cache_write: number | null;
+  output: number | null;
+};
 export type Totals = {
+  cost_usd: number | null;
+  unknown_cost_calls: number;
   calls: number;
   failures: number;
   input: number;
@@ -291,7 +301,9 @@ export async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  // The old optional panel adapter has no permission for the new reset route.
+  // The legacy adapter does not allow pricing or reset operations.
+  if (bridge && path === "prices")
+    return directRequest<T>(panelSessionKey() ?? "", path, method, body, signal);
   if (bridge && path !== "data/clear")
     return bridgeRequest<T>(path, method, body, signal);
   return directRequest<T>(key, path, method, body, signal);

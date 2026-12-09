@@ -1,5 +1,17 @@
 // Chinese source messages are the default. Each pair is [English, Russian].
 export const messages = {
+  "费用": ["Cost", "Стоимость"],
+  "预估费用": ["Estimated cost", "Расчётная стоимость"],
+  "按当前模型价格估算": ["At current model prices", "По текущим тарифам моделей"],
+  "部分模型缺少价格或用量数据，未计入：{0} 条记录（{1}）": ["Some models lack prices or usage data. Excluded: {0} records ({1})", "Часть моделей без цены или с неполными данными. Не учтено: {0} зап. ({1})"],
+  "模型价格": ["Model prices", "Тарифы моделей"],
+  "每百万 Token 的美元价格。留空表示未知，0 表示免费。": ["USD per million tokens. Leave a rate blank if unknown; enter 0 if free.", "Цена в долларах США за миллион токенов. Оставьте поле пустым, если цена неизвестна; укажите 0, если токены бесплатны."],
+  "尚无模型用量": ["No models have recorded usage yet.", "Пока нет моделей с зарегистрированным расходом."],
+  "请输入非负价格": ["Enter a non-negative rate.", "Введите неотрицательную цену."],
+  "保存价格": ["Save prices", "Сохранить тарифы"],
+  "清除价格": ["Clear prices", "Очистить тарифы"],
+  "价格已保存": ["Prices saved", "Тарифы сохранены"],
+  "保存价格失败": ["Could not save prices", "Не удалось сохранить тарифы"],
   "用量趋势": ["Usage trend", "Динамика расхода"],
   "趋势指标": ["Trend metric", "Показатель графика"],
   "记录": ["Records", "Записи"],

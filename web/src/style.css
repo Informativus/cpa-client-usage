@@ -252,7 +252,7 @@ small {
 }
 .kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -729,7 +729,7 @@ td small {
 .rank-row {
   display: grid;
   grid-template-columns:
-    34px minmax(0, 1.3fr) minmax(0, 1fr) minmax(64px, 0.48fr)
+    34px minmax(0, 1.3fr) minmax(0, 1fr) minmax(90px, .7fr) minmax(64px, 0.48fr)
     16px;
   align-items: center;
   gap: 14px;
@@ -1105,7 +1105,7 @@ td small {
   .rank-head,
   .rank-row {
     grid-template-columns:
-      23px minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(64px, 0.54fr)
+      23px minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(75px, .7fr) minmax(64px, 0.54fr)
       12px;
     gap: 7px;
     padding: 11px 10px;
@@ -1398,3 +1398,17 @@ td small {
   background: var(--error-color);
   border-color: var(--error-color);
 }
+
+.rank-cost small,
+.price-editor td small {
+  display: block;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: normal;
+}
+.price-editor { padding: 16px 21px; min-width: 0; }
+.price-editor summary { cursor: pointer; font-weight: 600; }
+.price-editor p { color: var(--text-secondary); font-size: 13px; }
+.price-scroll { overflow: auto; max-height: 28rem; }
+.price-scroll input { width: 7em; text-align: right; }
+.price-actions { display: flex; gap: 6px; justify-content: flex-end; }
