@@ -48,7 +48,7 @@ import {
   formatTokens,
   type TokenUnit,
 } from "./format";
-import { DivisorEditor, divisorText } from "./DivisorEditor";
+import { DivisorEditor } from "./DivisorEditor";
 import { PriceEditor } from "./PriceEditor";
 import { ProviderShare, UsageTrend } from "./UsageCharts";
 import {
@@ -1139,9 +1139,6 @@ function App() {
                     onChange={(e) => setSearch(e.target.value)}
                   />
                 </div>
-                {view === "clients" && groups.some(({ group }) => divisors?.has(group.id)) && (
-                  <p className="divisor-note muted">{t("带系数密钥的 Token 和费用已按系数折算")}</p>
-                )}
                 {groups.length ? (
                   <div
                     className="rank-list"
@@ -1162,11 +1159,6 @@ function App() {
                         : 0;
                       const divisor = view === "clients" ? divisors?.get(g.id) : undefined;
                       const missing = divisor == null && allTotalsMissing(g.calls, g.total);
-                      const badge = divisor != null && (
-                        <span className="divisor-badge" title={t("此密钥的 Token 和费用除以该系数")}>
-                          ÷ {divisorText(divisor)}
-                        </span>
-                      );
                       const open = expanded === g.id;
                       const detailID = "usage-detail-" + rank;
                       const label =
@@ -1201,7 +1193,7 @@ function App() {
                                 {missing
                                   ? "—"
                                   : tokens(g.total)}
-                              </strong>{badge}
+                              </strong>
                               <small>
                                 {missing
                                   ? "—"
@@ -1212,7 +1204,7 @@ function App() {
                               </span>
                             </span>
                             <span className="rank-cost">
-                              {formatCost(g.cost_usd)}{badge}
+                              {formatCost(g.cost_usd)}
                               {g.unknown_cost_calls > 0 && <small>{costCoverage(g.unknown_cost_calls, g.calls)}</small>}
                             </span>
                             <span className="rank-calls">

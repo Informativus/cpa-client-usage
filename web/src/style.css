@@ -762,21 +762,6 @@ td small {
 .rank-row:focus-visible {
   outline-offset: -3px;
 }
-.divisor-note {
-  margin: 0 16px 10px;
-  font-size: 12px;
-}
-.divisor-badge {
-  display: inline-block;
-  margin-inline-start: 4px;
-  padding: 1px 5px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
 .divisor-editor {
   display: flex;
   align-items: center;
