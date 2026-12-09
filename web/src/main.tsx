@@ -906,7 +906,7 @@ function App() {
             options={[
               { value: "auto", label: t("自动（M / 亿）") },
               { value: "million", label: t("M（百万）") },
-              { value: "yi", label: t("亿（1 亿）") },
+              ...(locale === "zh-CN" ? [{ value: "yi", label: t("亿（1 亿）") }] : []),
               { value: "full", label: t("完整数值") },
             ]}
           />

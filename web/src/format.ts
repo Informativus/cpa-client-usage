@@ -9,21 +9,15 @@ export function formatTokens(n: number, unit: TokenUnit = "auto"): string {
     );
   let scale = 1,
     suffix = "";
-  if (unit === "million") {
-    scale = 1e6;
-    suffix = " M";
-  } else if (unit === "yi") {
+  if (locale === "zh-CN" && (unit === "yi" || (unit === "auto" && n >= 1e8))) {
     scale = 1e8;
-    suffix = t(" 亿");
-  } else if (n >= 1e8) {
-    scale = 1e8;
-    suffix = t(" 亿");
-  } else if (n >= 1e6) {
+    suffix = " 亿";
+  } else if (unit === "million" || unit === "yi" || n >= 1e6) {
     scale = 1e6;
-    suffix = " M";
+    suffix = t(" M");
   } else if (n >= 1e3) {
     scale = 1e3;
-    suffix = " K";
+    suffix = t(" K");
   }
   const value = n / scale;
   // Explicit units must not round a small nonzero usage to zero.
