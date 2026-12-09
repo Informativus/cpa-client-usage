@@ -136,6 +136,8 @@ func ParseFilter(q url.Values, now time.Time, timezone string) (Filter, error) {
 }
 
 type Totals struct {
+	CostUSD            *float64 `json:"cost_usd"`
+	UnknownCostCalls   int64    `json:"unknown_cost_calls"`
 	Calls              int64    `json:"calls"`
 	Failures           int64    `json:"failures"`
 	Input              int64    `json:"input"`

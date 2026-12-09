@@ -257,7 +257,7 @@ func (s *ReadView) DailyRows(f Filter) ([]DailyRow, int64, error) {
 	}
 	args = append(args, f.Limit, f.Offset)
 	rows, err := s.db.Query(`SELECT e.at,COALESCE(NULLIF(c.name,''),'未命名 Key'),c.masked,e.provider,e.model,a.name,`+
-		dailyAggregate+` FROM daily_usage e JOIN clients c ON c.id=e.client_id`+accountJoin+w+group+
+		dailyAggregate+costAggregate(true)+` FROM daily_usage e JOIN clients c ON c.id=e.client_id`+accountJoin+priceJoin+w+group+
 		" ORDER BY e.at DESC,e.client_id,e.provider,e.model,a.id LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, 0, err

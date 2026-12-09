@@ -28,6 +28,23 @@ export function formatTokens(n: number, unit: TokenUnit = "auto"): string {
   return new Intl.NumberFormat(locale, options).format(value) + suffix;
 }
 
+const usd = new Intl.NumberFormat(locale, {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatCost(cost: number | null | undefined): string {
+  if (cost == null || !Number.isFinite(cost)) return "—";
+  if (cost > 0 && cost < 0.01) return "<$0.01";
+  return "$" + usd.format(cost).replace(/[\u00a0\u202f]/g, " ");
+}
+
+export function costCoverage(unknown: number, calls: number): string {
+  return unknown > 0
+    ? t("部分模型缺少价格或用量数据，未计入：{0} 条记录（{1}）", unknown.toLocaleString(locale), formatPercent(unknown, calls))
+    : "";
+}
+
 export function formatPercent(part: number, total: number): string {
   if (total === 0) return "—";
   const percent = (part / total) * 100;

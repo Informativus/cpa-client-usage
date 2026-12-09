@@ -109,6 +109,10 @@ func open(path string, zone *time.Location) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err = db.Exec(priceSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err = s.prepareAccounts(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -519,7 +523,7 @@ const uncertainCacheReadSQL = `(e.cache_read_reported=0 AND e.cache_read>0 AND e
 const aggregate = `COUNT(*),COALESCE(SUM(e.failed),0),COALESCE(SUM(e.input),0),COALESCE(SUM(e.output),0),COALESCE(SUM(e.reasoning),0),COALESCE(SUM(e.cache_read),0),COALESCE(SUM(e.cache_write),0),COALESCE(SUM(e.total),0),COALESCE(SUM(e.missing_usage),0),COALESCE(SUM(` + incompleteUsageSQL + `),0),COALESCE(SUM(` + uncertainCacheReadSQL + `),0),AVG(CASE WHEN e.latency_ms>0 THEN e.latency_ms END),AVG(CASE WHEN e.stream=1 AND e.ttft_ms>0 THEN e.ttft_ms END)`
 
 func totalsTargets(t *Totals) []any {
-	return []any{&t.Calls, &t.Failures, &t.Input, &t.Output, &t.Reasoning, &t.CacheRead, &t.CacheWrite, &t.Total, &t.MissingUsage, &t.IncompleteUsage, &t.UncertainCacheRead, &t.AvgLatency, &t.AvgTTFT}
+	return []any{&t.Calls, &t.Failures, &t.Input, &t.Output, &t.Reasoning, &t.CacheRead, &t.CacheWrite, &t.Total, &t.MissingUsage, &t.IncompleteUsage, &t.UncertainCacheRead, &t.AvgLatency, &t.AvgTTFT, &t.CostUSD, &t.UnknownCostCalls}
 }
 func (s *ReadView) source() string {
 	if s.daily {
@@ -529,14 +533,14 @@ func (s *ReadView) source() string {
 }
 func (s *ReadView) aggregate() string {
 	if s.daily {
-		return dailyAggregate
+		return dailyAggregate + costAggregate(true)
 	}
-	return aggregate
+	return aggregate + costAggregate(false)
 }
 func (s *ReadView) Summary(f Filter) (Totals, error) {
 	w, a := where(f)
 	var t Totals
-	err := s.db.QueryRow("SELECT "+s.aggregate()+" FROM "+s.source()+w, a...).Scan(totalsTargets(&t)...)
+	err := s.db.QueryRow("SELECT "+s.aggregate()+" FROM "+s.source()+priceJoin+w, a...).Scan(totalsTargets(&t)...)
 	return t, err
 }
 
@@ -556,7 +560,7 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 	}
 	w, a := where(f)
 	nameSQL := ""
-	source := s.source()
+	source := s.source() + priceJoin
 	if dimension == "accounts" {
 		nameSQL = ",a.name"
 		source += accountJoin

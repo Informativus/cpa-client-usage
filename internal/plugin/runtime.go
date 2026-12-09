@@ -165,10 +165,10 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		base, resource := r.base, r.resource
 		r.mu.Unlock()
 		routes := []any{}
-		for _, p := range []string{"health", "report", "events", "export"} {
+		for _, p := range []string{"prices", "health", "report", "events", "export"} {
 			routes = append(routes, map[string]string{"Method": "GET", "Path": base + "/" + p})
 		}
-		for _, p := range []string{"keys/sync", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
+		for _, p := range []string{"prices", "keys/sync", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
 			routes = append(routes, map[string]string{"Method": "POST", "Path": base + "/" + p})
 		}
 		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
@@ -228,6 +228,17 @@ func (r *Runtime) Handle(req Request) Response {
 			return errorResponse(413, "request too large")
 		}
 		switch path {
+		case "prices":
+			var p usage.ModelPrice
+			if json.Unmarshal(req.Body, &p) != nil {
+				return errorResponse(400, "invalid model price")
+			}
+			if err := r.store.SetPrice(p); errors.Is(err, usage.ErrInvalidPrice) {
+				return errorResponse(400, "invalid model price")
+			} else if err != nil {
+				return errorResponse(500, "could not save model price")
+			}
+			return jsonResponse(200, map[string]bool{"ok": true})
 		case "data/clear":
 			var input struct {
 				Confirm string `json:"confirm"`
@@ -295,6 +306,13 @@ func (r *Runtime) Handle(req Request) Response {
 	}
 	if req.Method != "GET" {
 		return errorResponse(405, "method not allowed")
+	}
+	if path == "prices" {
+		prices, err := r.store.Prices()
+		if err != nil {
+			return errorResponse(500, "could not list model prices")
+		}
+		return jsonResponse(200, prices)
 	}
 	if path == "health" {
 		h := r.store.Health()
@@ -392,9 +410,13 @@ func (r *Runtime) Handle(req Request) Response {
 		var buf bytes.Buffer
 		buf.Write([]byte{0xef, 0xbb, 0xbf})
 		w := csv.NewWriter(&buf)
-		_ = w.Write([]string{"日期", "客户端备注", "脱敏 Key", "供应商", "模型", "账号", "用量记录", "失败记录", "输入 Token", "输出 Token", "推理 Token", "缓存读取 Token", "缓存创建 Token", "总 Token", "平均耗时 ms", "流式平均首字延迟 ms", "用量缺失记录", "用量不完整记录", "缓存读取待核对记录"})
+		_ = w.Write([]string{"日期", "客户端备注", "脱敏 Key", "供应商", "模型", "账号", "用量记录", "失败记录", "输入 Token", "输出 Token", "推理 Token", "缓存读取 Token", "缓存创建 Token", "总 Token", "平均耗时 ms", "流式平均首字延迟 ms", "用量缺失记录", "用量不完整记录", "缓存读取待核对记录", "Cost (USD)", "Records without cost"})
 		for _, row := range events {
 			latency, ttft := "", ""
+			cost := ""
+			if row.CostUSD != nil {
+				cost = strconv.FormatFloat(*row.CostUSD, 'f', -1, 64)
+			}
 			if row.AvgLatency != nil {
 				latency = csvDuration(*row.AvgLatency)
 			}
@@ -404,7 +426,7 @@ func (r *Runtime) Handle(req Request) Response {
 			_ = w.Write([]string{row.Day, csvSafe(row.Client), csvSafe(row.Masked), csvSafe(row.Provider), csvSafe(row.Model), csvSafe(row.Account),
 				fmt.Sprint(row.Calls), fmt.Sprint(row.Failures), fmt.Sprint(row.Input), fmt.Sprint(row.Output), fmt.Sprint(row.Reasoning),
 				fmt.Sprint(row.CacheRead), fmt.Sprint(row.CacheWrite), fmt.Sprint(row.Total), latency, ttft,
-				fmt.Sprint(row.MissingUsage), fmt.Sprint(row.IncompleteUsage), fmt.Sprint(row.UncertainCacheRead)})
+				fmt.Sprint(row.MissingUsage), fmt.Sprint(row.IncompleteUsage), fmt.Sprint(row.UncertainCacheRead), cost, fmt.Sprint(row.UnknownCostCalls)})
 		}
 		w.Flush()
 		return Response{200, http.Header{"Content-Type": {"text/csv; charset=utf-8"}, "Content-Disposition": {"attachment; filename=client-usage.csv"}, "Cache-Control": {"no-store"}}, buf.Bytes()}
