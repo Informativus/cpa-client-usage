@@ -301,8 +301,8 @@ export async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  // The legacy adapter does not allow pricing or reset operations.
-  if (bridge && path === "prices")
+  // The legacy adapter does not allow pricing, divisor or reset operations.
+  if (bridge && (path === "prices" || path === "divisors"))
     return directRequest<T>(panelSessionKey() ?? "", path, method, body, signal);
   if (bridge && path !== "data/clear")
     return bridgeRequest<T>(path, method, body, signal);

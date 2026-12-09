@@ -48,6 +48,7 @@ import {
   formatTokens,
   type TokenUnit,
 } from "./format";
+import { DivisorEditor, divisorText } from "./DivisorEditor";
 import { PriceEditor } from "./PriceEditor";
 import { ProviderShare, UsageTrend } from "./UsageCharts";
 import {
@@ -328,6 +329,8 @@ function App() {
     [search, setSearch] = useState(""),
     [refresh, setRefresh] = useState(0),
     [busy, setBusy] = useState(false);
+  const [divisors, setDivisors] = useState<Map<string, number> | null>(null);
+  const [divisorError, setDivisorError] = useState("");
   const [notifications, setNotifications] = useState<UsageNotification[]>([]);
   const nextNotice = useRef(0);
   const removeNotification = useCallback((id: string) => {
@@ -374,6 +377,8 @@ function App() {
     }));
     setPage(0);
     setKey("");
+    setDivisors(null);
+    setDivisorError("");
     setConnected(false);
     setReport(null);
     setReportQuery("");
@@ -592,6 +597,22 @@ function App() {
       controller.abort();
     };
   }, [connected, key, filterQuery, refresh, validDates]);
+  useEffect(() => {
+    if (!connected || view !== "clients") return;
+    const controller = new AbortController();
+    setDivisorError("");
+    request<{ client_id: string; divisor: number }[]>(key, "divisors", "GET", undefined, controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted)
+          setDivisors(new Map(rows.filter(row => row.divisor > 1).map(row => [row.client_id, row.divisor])));
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setDivisors(null);
+        setDivisorError(error instanceof Error ? error.message : t("读取失败"));
+      });
+    return () => controller.abort();
+  }, [connected, key, refresh, view]);
   useEffect(() => {
     if (!connected || view !== "events" || !validDates) {
       setEventsLoading(false);
@@ -1118,6 +1139,9 @@ function App() {
                     onChange={(e) => setSearch(e.target.value)}
                   />
                 </div>
+                {view === "clients" && groups.some(({ group }) => divisors?.has(group.id)) && (
+                  <p className="divisor-note muted">{t("带系数密钥的 Token 和费用已按系数折算")}</p>
+                )}
                 {groups.length ? (
                   <div
                     className="rank-list"
@@ -1136,6 +1160,13 @@ function App() {
                       const share = totals?.total
                         ? (g.total / totals.total) * 100
                         : 0;
+                      const divisor = view === "clients" ? divisors?.get(g.id) : undefined;
+                      const missing = divisor == null && allTotalsMissing(g.calls, g.total);
+                      const badge = divisor != null && (
+                        <span className="divisor-badge" title={t("此密钥的 Token 和费用除以该系数")}>
+                          ÷ {divisorText(divisor)}
+                        </span>
+                      );
                       const open = expanded === g.id;
                       const detailID = "usage-detail-" + rank;
                       const label =
@@ -1162,17 +1193,17 @@ function App() {
                             <span className="rank-usage">
                               <strong
                                 title={
-                                  allTotalsMissing(g.calls, g.total)
+                                  missing
                                     ? t("未上报总量")
                                     : number(g.total) + t(" Token")
                                 }
                               >
-                                {allTotalsMissing(g.calls, g.total)
+                                {missing
                                   ? "—"
                                   : tokens(g.total)}
-                              </strong>
+                              </strong>{badge}
                               <small>
-                                {allTotalsMissing(g.calls, g.total)
+                                {missing
                                   ? "—"
                                   : formatPercent(g.total, totals?.total ?? 0)}
                               </small>
@@ -1181,7 +1212,7 @@ function App() {
                               </span>
                             </span>
                             <span className="rank-cost">
-                              {formatCost(g.cost_usd)}
+                              {formatCost(g.cost_usd)}{badge}
                               {g.unknown_cost_calls > 0 && <small>{costCoverage(g.unknown_cost_calls, g.calls)}</small>}
                             </span>
                             <span className="rank-calls">
@@ -1196,6 +1227,15 @@ function App() {
                             id={detailID}
                             hidden={!open}
                           >
+                            {view === "clients" && open && (
+                              divisorError ? <p role="alert">{divisorError} <button onClick={() => setRefresh(v => v + 1)}>{t("重试")}</button></p>
+                                : divisors == null ? <p role="status">{t("正在读取…")}</p>
+                                : <DivisorEditor key={divisor ?? "default"} value={divisor} busy={busy}
+                                    onSave={next => void action(
+                                      () => request(key, "divisors", "POST", { client_id: g.id, divisor: next }),
+                                      next == null ? t("用量除数已重置") : t("用量除数已保存"),
+                                    )} />
+                            )}
                             <div className="detail-metrics">
                               <DetailMetrics
                                 title={t("Token 明细")}

@@ -1,5 +1,13 @@
 // Chinese source messages are the default. Each pair is [English, Russian].
 export const messages = {
+  "用量除数": ["Usage divisor", "Коэффициент расхода"],
+  "保存": ["Save", "Сохранить"],
+  "重置": ["Reset", "Сбросить"],
+  "请输入大于 0 且不超过 1000 的数值": ["Enter a number greater than 0 and no greater than 1000.", "Введите число больше 0 и не больше 1000."],
+  "此密钥的 Token 和费用除以该系数": ["Tokens and cost for this key are divided by this factor", "Токены и стоимость этого ключа делятся на коэффициент"],
+  "带系数密钥的 Token 和费用已按系数折算": ["Tokens and cost for keys with a divisor have been divided", "Токены и стоимость ключей с коэффициентом поделены"],
+  "用量除数已保存": ["Usage divisor saved", "Коэффициент расхода сохранён"],
+  "用量除数已重置": ["Usage divisor reset", "Коэффициент расхода сброшен"],
   "费用": ["Cost", "Стоимость"],
   "预估费用": ["Estimated cost", "Расчётная стоимость"],
   "按当前模型价格估算": ["At current model prices", "По текущим тарифам моделей"],

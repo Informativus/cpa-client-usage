@@ -36,6 +36,10 @@ const dailyAggregate = `COALESCE(SUM(e.calls),0),COALESCE(SUM(e.failed*e.calls),
  COALESCE(SUM(e.incomplete),0),COALESCE(SUM(e.uncertain),0),
  SUM(e.latency_sum)/NULLIF(SUM(e.latency_n),0),SUM(e.ttft_sum)/NULLIF(SUM(e.ttft_n),0)`
 
+func dailyScaledAggregate() string {
+	return `SUM(e.calls),SUM(e.failed*e.calls),` + scaledToken("input") + "," + scaledToken("output") + "," + scaledToken("reasoning") + "," + scaledToken("cache_read") + "," + scaledToken("cache_write") + "," + scaledToken("total") + `,SUM(e.missing_usage),SUM(e.incomplete),SUM(e.uncertain),SUM(e.latency_sum)/NULLIF(SUM(e.latency_n),0),SUM(e.ttft_sum)/NULLIF(SUM(e.ttft_n),0)`
+}
+
 const dailyUpsert = `INSERT INTO daily_usage(` + dailyColumns + `) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)` + mergeDaily
 
 const mergeDaily = ` ON CONFLICT DO UPDATE SET last_at=MAX(last_at,excluded.last_at),calls=calls+excluded.calls,input=input+excluded.input,
@@ -257,7 +261,7 @@ func (s *ReadView) DailyRows(f Filter) ([]DailyRow, int64, error) {
 	}
 	args = append(args, f.Limit, f.Offset)
 	rows, err := s.db.Query(`SELECT e.at,COALESCE(NULLIF(c.name,''),'未命名 Key'),c.masked,e.provider,e.model,a.name,`+
-		dailyAggregate+costAggregate(true)+` FROM daily_usage e JOIN clients c ON c.id=e.client_id`+accountJoin+priceJoin+w+group+
+		dailyScaledAggregate()+costAggregate(true, true)+` FROM daily_usage e JOIN clients c ON c.id=e.client_id`+accountJoin+priceJoin+divisorJoin+w+group+
 		" ORDER BY e.at DESC,e.client_id,e.provider,e.model,a.id LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, 0, err

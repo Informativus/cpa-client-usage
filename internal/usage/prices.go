@@ -70,7 +70,7 @@ func (s *Store) SetPrice(p ModelPrice) error {
 // provider's similarly named counters as disjoint or inclusive by coincidence.
 const providerSemanticsSQL = `CASE e.provider WHEN 'codex' THEN 'inclusive' END`
 
-func costAggregate(daily bool) string {
+func costAggregate(daily, scaled bool) string {
 	quality, calls := uncertainCacheReadSQL+`=0 AND `+incompleteUsageSQL+`=0`, `1`
 	if daily {
 		quality, calls = `e.uncertain=0 AND e.incomplete=0`, `e.calls`
@@ -79,5 +79,9 @@ func costAggregate(daily bool) string {
 	value := `((e.input-e.cache_read)*COALESCE(p.input,0.0)+e.cache_read*COALESCE(p.cached,0.0)+e.cache_write*COALESCE(p.cache_write,0.0)+e.output*COALESCE(p.output,0.0))/1000000.0`
 	// Missing callbacks add no tokens: charge the other callbacks in a compact
 	// row, but count the missing ones as unknown. Other flags affect the whole row.
-	return `,SUM(CASE WHEN ` + valid + ` THEN ` + value + ` END),COALESCE(SUM(CASE WHEN ` + valid + ` THEN e.missing_usage ELSE ` + calls + ` END),0)`
+	cost := `SUM(CASE WHEN ` + valid + ` THEN ` + value + ` END)`
+	if scaled {
+		cost += `/COALESCE(dv.divisor,1)`
+	}
+	return `,` + cost + `,COALESCE(SUM(CASE WHEN ` + valid + ` THEN e.missing_usage ELSE ` + calls + ` END),0)`
 }

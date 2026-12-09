@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -109,7 +110,7 @@ func open(path string, zone *time.Location) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if _, err = db.Exec(priceSchema); err != nil {
+	if _, err = db.Exec(priceSchema + ";" + divisorSchema); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -533,14 +534,22 @@ func (s *ReadView) source() string {
 }
 func (s *ReadView) aggregate() string {
 	if s.daily {
-		return dailyAggregate + costAggregate(true)
+		return dailyAggregate + costAggregate(true, false)
 	}
-	return aggregate + costAggregate(false)
+	return aggregate + costAggregate(false, false)
 }
 func (s *ReadView) Summary(f Filter) (Totals, error) {
 	w, a := where(f)
 	var t Totals
-	err := s.db.QueryRow("SELECT "+s.aggregate()+" FROM "+s.source()+priceJoin+w, a...).Scan(totalsTargets(&t)...)
+	scaled, err := s.hasDivisors()
+	if err != nil {
+		return t, err
+	}
+	query := "SELECT " + s.aggregate() + " FROM " + s.source() + priceJoin + divisorJoin + w
+	if scaled {
+		query = s.clientSubtotals("NULL", s.source()+priceJoin, w) + "SELECT " + sumSubtotals + " FROM subtotals"
+	}
+	err = s.db.QueryRow(query, a...).Scan(totalsTargets(&t)...)
 	return t, err
 }
 
@@ -569,7 +578,21 @@ func (s *ReadView) Groups(f Filter, dimension string) ([]Group, error) {
 	if s.daily {
 		last = "e.last_at"
 	}
-	rows, err := s.db.Query("SELECT "+column+",MAX("+last+"),"+s.aggregate()+nameSQL+" FROM "+source+w+" GROUP BY "+column+" ORDER BY SUM(e.total) DESC,"+column, a...)
+	scaled, err := s.hasDivisors()
+	if err != nil {
+		return nil, err
+	}
+	query := "SELECT " + column + ",MAX(" + last + ")," + s.aggregate() + nameSQL + " FROM " + source + divisorJoin + w + " GROUP BY " + column + " ORDER BY SUM(e.total) DESC," + column
+	if scaled {
+		nameSQL = ""
+		suffix := ""
+		if dimension == "accounts" {
+			nameSQL = ",a.name"
+			suffix = " JOIN accounts a ON a.id=bucket"
+		}
+		query = s.clientSubtotals(column, source, w) + "SELECT bucket,MAX(last_at)," + sumSubtotals + nameSQL + " FROM subtotals" + suffix + " GROUP BY bucket ORDER BY SUM(total) DESC,bucket"
+	}
+	rows, err := s.db.Query(query, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -643,15 +666,27 @@ type Bucket struct {
 	Calls, Failed, Input, Output, Reasoning, CacheRead, CacheWrite, Total int64
 }
 
+func (b *Bucket) add(v Bucket) {
+	b.Calls += v.Calls
+	b.Failed += v.Failed
+	b.Input += v.Input
+	b.Output += v.Output
+	b.Reasoning += v.Reasoning
+	b.CacheRead += v.CacheRead
+	b.CacheWrite += v.CacheWrite
+	b.Total += v.Total
+}
+
 func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 	w, a := where(f)
 	// Aggregate on the UTC minute first, then map through the actual IANA zone in Go.
 	// This supports DST and non-integer-hour offsets without SQLite timezone globals.
-	statement := "SELECT (e.at/60000)*60000,COUNT(*),SUM(e.failed),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.cache_write),SUM(e.total) FROM events e" + w + " GROUP BY e.at/60000 ORDER BY e.at/60000"
+	timeKey, calls, failed := "(e.at/60000)*60000", "COUNT(*)", "SUM(e.failed)"
 	if s.daily {
 		f.Bucket = "day"
-		statement = "SELECT e.at,SUM(e.calls),SUM(e.failed*e.calls),SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.cache_write),SUM(e.total) FROM daily_usage e" + w + " GROUP BY e.at ORDER BY e.at"
+		timeKey, calls, failed = "e.at", "SUM(e.calls)", "SUM(e.failed*e.calls)"
 	}
+	statement := "SELECT " + timeKey + ",COALESCE(dv.client_id,''),COALESCE(dv.divisor,1)," + calls + "," + failed + ",SUM(e.input),SUM(e.output),SUM(e.reasoning),SUM(e.cache_read),SUM(e.cache_write),SUM(e.total) FROM " + s.source() + divisorJoin + w + " GROUP BY 1,dv.client_id ORDER BY 1"
 	rows, err := s.db.Query(statement, a...)
 	if err != nil {
 		return nil, err
@@ -662,10 +697,16 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 		return nil, err
 	}
 	buckets := map[string]*Bucket{}
+	type clientBucket struct {
+		at, client string
+		divisor    float64
+	}
+	perClient := map[clientBucket]*Bucket{}
 	for rows.Next() {
 		var ms int64
 		var b Bucket
-		if err = rows.Scan(&ms, &b.Calls, &b.Failed, &b.Input, &b.Output, &b.Reasoning, &b.CacheRead, &b.CacheWrite, &b.Total); err != nil {
+		var k clientBucket
+		if err = rows.Scan(&ms, &k.client, &k.divisor, &b.Calls, &b.Failed, &b.Input, &b.Output, &b.Reasoning, &b.CacheRead, &b.CacheWrite, &b.Total); err != nil {
 			return nil, err
 		}
 		t := time.UnixMilli(ms).In(loc)
@@ -674,22 +715,30 @@ func (s *ReadView) Trend(f Filter) ([]Bucket, error) {
 			format = "2006-01-02T15:00-07:00"
 		}
 		key := t.Format(format)
-		old, ok := buckets[key]
-		if !ok {
-			old = &Bucket{At: key}
-			buckets[key] = old
+		k.at = key
+		old := perClient[k]
+		if old == nil {
+			old = &Bucket{}
+			perClient[k] = old
 		}
-		old.Calls += b.Calls
-		old.Failed += b.Failed
-		old.Input += b.Input
-		old.Output += b.Output
-		old.Reasoning += b.Reasoning
-		old.CacheRead += b.CacheRead
-		old.CacheWrite += b.CacheWrite
-		old.Total += b.Total
+		old.add(b)
+
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+	for k, b := range perClient {
+		if k.divisor != 1 {
+			for _, n := range []*int64{&b.Input, &b.Output, &b.Reasoning, &b.CacheRead, &b.CacheWrite, &b.Total} {
+				*n = int64(math.Round(float64(*n) / k.divisor))
+			}
+		}
+		total := buckets[k.at]
+		if total == nil {
+			total = &Bucket{At: k.at}
+			buckets[k.at] = total
+		}
+		total.add(*b)
 	}
 	out := []Bucket{}
 	start := f.Start.In(loc)
