@@ -165,10 +165,10 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		base, resource := r.base, r.resource
 		r.mu.Unlock()
 		routes := []any{}
-		for _, p := range []string{"prices", "health", "report", "events", "export"} {
+		for _, p := range []string{"divisors", "prices", "health", "report", "events", "export"} {
 			routes = append(routes, map[string]string{"Method": "GET", "Path": base + "/" + p})
 		}
-		for _, p := range []string{"prices", "keys/sync", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
+		for _, p := range []string{"divisors", "prices", "keys/sync", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
 			routes = append(routes, map[string]string{"Method": "POST", "Path": base + "/" + p})
 		}
 		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
@@ -228,6 +228,17 @@ func (r *Runtime) Handle(req Request) Response {
 			return errorResponse(413, "request too large")
 		}
 		switch path {
+		case "divisors":
+			var d usage.ClientDivisor
+			if json.Unmarshal(req.Body, &d) != nil {
+				return errorResponse(400, "invalid client divisor")
+			}
+			if err := r.store.SetDivisor(d); errors.Is(err, usage.ErrInvalidDivisor) {
+				return errorResponse(400, "invalid client divisor")
+			} else if err != nil {
+				return errorResponse(500, "could not save client divisor")
+			}
+			return jsonResponse(200, map[string]bool{"ok": true})
 		case "prices":
 			var p usage.ModelPrice
 			if json.Unmarshal(req.Body, &p) != nil {
@@ -306,6 +317,13 @@ func (r *Runtime) Handle(req Request) Response {
 	}
 	if req.Method != "GET" {
 		return errorResponse(405, "method not allowed")
+	}
+	if path == "divisors" {
+		d, err := r.store.Divisors()
+		if err != nil {
+			return errorResponse(500, "could not list client divisors")
+		}
+		return jsonResponse(200, d)
 	}
 	if path == "prices" {
 		prices, err := r.store.Prices()

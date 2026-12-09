@@ -110,8 +110,8 @@ func (s *ReadView) TopClientModels(filter Filter) ([]ModelUsage, error) {
 	if s.daily {
 		calls = "SUM(e.calls)"
 	}
-	rows, err := s.db.Query("SELECT e.provider,e.model,"+calls+" AS calls,SUM(e.total) FROM "+s.source()+clause+
-		" GROUP BY e.provider,e.model ORDER BY SUM(e.total) DESC,calls DESC,e.provider,e.model LIMIT 5", args...)
+	rows, err := s.db.Query("SELECT e.provider,e.model,"+calls+" AS calls,"+scaledToken("total")+" AS scaled_total FROM "+s.source()+divisorJoin+clause+
+		" GROUP BY e.provider,e.model ORDER BY scaled_total DESC,calls DESC,e.provider,e.model LIMIT 5", args...)
 	if err != nil {
 		return nil, err
 	}
