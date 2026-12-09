@@ -1,9 +1,10 @@
+import { t, locale } from "./i18n";
 export type TokenUnit = "auto" | "million" | "yi" | "full";
 
 export function formatTokens(n: number, unit: TokenUnit = "auto"): string {
   if (!Number.isFinite(n) || n < 0) return "—";
   if (unit === "full")
-    return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(
+    return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(
       n,
     );
   let scale = 1,
@@ -13,10 +14,10 @@ export function formatTokens(n: number, unit: TokenUnit = "auto"): string {
     suffix = " M";
   } else if (unit === "yi") {
     scale = 1e8;
-    suffix = " 亿";
+    suffix = t(" 亿");
   } else if (n >= 1e8) {
     scale = 1e8;
-    suffix = " 亿";
+    suffix = t(" 亿");
   } else if (n >= 1e6) {
     scale = 1e6;
     suffix = " M";
@@ -30,15 +31,20 @@ export function formatTokens(n: number, unit: TokenUnit = "auto"): string {
     value > 0 && value < 0.01
       ? { maximumSignificantDigits: 3 }
       : { maximumFractionDigits: 2 };
-  return new Intl.NumberFormat("zh-CN", options).format(value) + suffix;
+  return new Intl.NumberFormat(locale, options).format(value) + suffix;
 }
 
 export function formatPercent(part: number, total: number): string {
   if (total === 0) return "—";
   const percent = (part / total) * 100;
-  if (part > 0 && percent < 0.1) return "<0.1%";
-  if (part < total && percent > 99.9) return ">99.9%";
-  return percent.toFixed(1) + "%";
+  const fmt = new Intl.NumberFormat(locale, {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  if (part > 0 && percent < 0.1) return "<" + fmt.format(0.001);
+  if (part < total && percent > 99.9) return ">" + fmt.format(0.999);
+  return fmt.format(part / total);
 }
 
 // CPA uses zero for a missing total. An empty group still has a known sum of zero.
