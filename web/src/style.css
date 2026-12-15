@@ -654,7 +654,7 @@ small {
   flex-direction: column;
   block-size: clamp(305px, 49vh, 430px);
 }
-.details-body:has(.rank-row[aria-expanded="true"]) {
+.details-body:has(.rank-row[data-open="true"]) {
   block-size: clamp(390px, 73vh, 620px);
 }
 .details-body > .rank-list,
@@ -756,11 +756,38 @@ td small {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.rank-row[aria-expanded="true"] {
+.rank-row[data-open="true"] {
   background: var(--primary-8);
 }
-.rank-row:focus-visible {
+.rank-row {
+  position: relative;
+}
+.rank-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.rank-row:has(.rank-toggle:focus-visible) {
+  outline: 2px solid var(--primary-color);
   outline-offset: -3px;
+}
+.client-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.client-key button,
+.client-key:has([aria-pressed="true"]) .mono {
+  position: relative;
+  z-index: 1;
+  user-select: text;
+}
+.client-key button {
+  padding: 3px 5px;
+  font-size: 12px;
 }
 .divisor-editor {
   display: flex;
@@ -816,11 +843,13 @@ td small {
   height: 100%;
   background: var(--primary-color);
 }
-.rank-chevron {
-  display: flex;
+.rank-toggle {
+  background: transparent;
+  border: 0;
+  padding: 0;
   color: var(--text-tertiary);
 }
-.rank-row[aria-expanded="true"] .rank-chevron {
+.rank-toggle[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
 .rank-detail {

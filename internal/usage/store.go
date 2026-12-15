@@ -404,20 +404,34 @@ func (s *Store) FillKeyNames(keys []KeyInput) (bool, error) {
 	return s.syncKeys(keys, true)
 }
 
-func (s *Store) syncKeys(keys []KeyInput, fillOnly bool) (bool, error) {
+func (s *Store) ResolveKeys(keys []string) ([]string, error) {
 	if len(keys) > 2000 {
-		return false, errors.New("too many keys")
+		return nil, errors.New("too many keys")
 	}
+	ids := make([]string, len(keys))
 	seen := map[string]bool{}
-	for _, k := range keys {
-		if strings.TrimSpace(k.Key) == "" || len(k.Key) > 4096 {
-			return false, errors.New("invalid key")
+	for i, key := range keys {
+		if strings.TrimSpace(key) == "" || len(key) > 4096 {
+			return nil, errors.New("invalid key")
 		}
-		id := s.ClientID(strings.TrimSpace(k.Key), "", true)
+		id := s.ClientID(strings.TrimSpace(key), "", true)
 		if seen[id] {
-			return false, errors.New("duplicate key")
+			return nil, errors.New("duplicate key")
 		}
 		seen[id] = true
+		ids[i] = id
+	}
+	return ids, nil
+}
+
+func (s *Store) syncKeys(keys []KeyInput, fillOnly bool) (bool, error) {
+	values := make([]string, len(keys))
+	for i, k := range keys {
+		values[i] = k.Key
+	}
+	ids, err := s.ResolveKeys(values)
+	if err != nil {
+		return false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -434,9 +448,9 @@ func (s *Store) syncKeys(keys []KeyInput, fillOnly bool) (bool, error) {
 		return false, err
 	}
 	changed := false
-	for _, k := range keys {
+	for i, k := range keys {
 		key := strings.TrimSpace(k.Key)
-		id := s.ClientID(key, "", true)
+		id := ids[i]
 		name := clean(k.Name, 80)
 		if fillOnly && name == "" {
 			continue

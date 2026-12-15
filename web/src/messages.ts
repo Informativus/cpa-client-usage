@@ -1,5 +1,11 @@
 // Chinese source messages are the default. Each pair is [English, Russian].
 export const messages = {
+  "显示密钥": ["Show key", "Показать ключ"],
+  "隐藏密钥": ["Hide key", "Скрыть ключ"],
+  "复制": ["Copy", "Копировать"],
+  "密钥已复制": ["Key copied", "Ключ скопирован"],
+  "复制失败，请手动复制": ["Copy failed. Copy the key manually.", "Не удалось скопировать ключ. Скопируйте его вручную."],
+  "CPA 配置中没有完整密钥": ["Full key not found in the CPA configuration", "Полного ключа нет в конфигурации CPA"],
   "用量除数": ["Usage divisor", "Коэффициент расхода"],
   "保存": ["Save", "Сохранить"],
   "重置": ["Reset", "Сбросить"],
