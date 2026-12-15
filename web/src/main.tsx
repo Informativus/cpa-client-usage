@@ -7,6 +7,7 @@ import React, {
   useState,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   APIError,
@@ -24,6 +25,7 @@ import {
   number,
   query,
   request,
+  resolveClientKeys,
   syncKeys,
   type Dimension,
   type EventPage,
@@ -155,6 +157,8 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
         <path d="M4 3v17h17M8 15v-4m5 4V7m5 8v-6" />
       </>
     ),
+    eye: <><path d="M2 12Q12 -3 22 12Q12 27 2 12Z" /><circle cx="12" cy="12" r="3" /></>,
+    hidden: <path d="M3 3l18 18M9 5q7-2 13 7l-3 4M5 8l-3 4q6 9 14 6" />,
     arrow: <path d="m9 5 7 7-7 7" />,
     trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />,
@@ -363,7 +367,69 @@ function App() {
   const canPageEvents = validDates && !eventsPending && !staleEvents;
   const staleReport = Boolean(report && reportQuery !== filterQuery);
   const initialLoading = !report && (!connected || loading || !error);
+  const keyCache = useRef<{
+    session: string;
+    controller: AbortController;
+    keys: Promise<Map<string, string>>;
+  } | null>(null);
+  const [revealed, setRevealed] = useState<{ id: string; value?: string; dialog: boolean } | null>(null);
+  function forgetKeys() {
+    keyCache.current?.controller.abort();
+    keyCache.current = null;
+    setRevealed(null);
+  }
+  useEffect(() => {
+    window.addEventListener("pagehide", forgetKeys);
+    return () => {
+      window.removeEventListener("pagehide", forgetKeys);
+      keyCache.current?.controller.abort();
+      keyCache.current = null;
+    };
+  }, []);
+  async function revealKey(id: string, dialog: boolean) {
+    setError("");
+    const session = panelSessionKey() ?? "";
+    if (keyCache.current?.session !== session) {
+      forgetKeys();
+      const controller = new AbortController();
+      keyCache.current = { session, controller, keys: resolveClientKeys(session, controller.signal) };
+    }
+    const cache = keyCache.current;
+    try {
+      const keys = await cache.keys;
+      if (cache === keyCache.current && panelSessionKey() === session)
+        setRevealed({ id, dialog, value: keys.get(id) });
+    } catch (e) {
+      if (cache !== keyCache.current) return;
+      forgetKeys();
+      if (e instanceof APIError && e.status === 401) logout();
+      setError(e instanceof APIError ? e.message : t("查询失败，请稍后重试"));
+    }
+  }
+  function clientKey(g: Group, inDialog = false) {
+    const shown = revealed?.id === g.id && revealed.dialog === inDialog;
+    const label = shown ? t("隐藏密钥") : t("显示密钥");
+    const value = shown ? revealed.value : undefined;
+    return (
+      <span className="client-key">
+        <span className="mono">{shown ? value ?? t("CPA 配置中没有完整密钥") : g.masked}</span>
+        <button type="button" title={label} aria-label={label} aria-pressed={shown}
+          onClick={() => shown ? setRevealed(null) : void revealKey(g.id, inDialog)}>
+          <Icon name={shown ? "hidden" : "eye"} size={16} />
+        </button>
+        {value && <button type="button" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            showSuccess(t("密钥已复制"));
+          } catch {
+            setError(t("复制失败，请手动复制"));
+          }
+        }}>{t("复制")}</button>}
+      </span>
+    );
+  }
   const logout = () => {
+    forgetKeys();
     dataRevision.current++;
     setCanRetrySession(false);
     setClearOpen(false);
@@ -412,8 +478,9 @@ function App() {
     let pending: AbortController | undefined;
     let retryTimer: ReturnType<typeof setTimeout>;
     const sync = () => {
-      if (hasBridge()) return;
       const next = panelSessionKey();
+      if (keyCache.current && keyCache.current.session !== next) forgetKeys();
+      if (hasBridge()) return;
       if (next === previous) return;
       if (!next && previous && hasExitingPanelSession(previous)) return;
       previous = next;
@@ -557,6 +624,7 @@ function App() {
     if (editing) dialog.current?.showModal();
     else dialog.current?.close();
   }, [editing]);
+  useEffect(forgetKeys, [editing, view, refresh]);
   useEffect(() => {
     if (!connected) return;
     if (!validDates) {
@@ -1167,20 +1235,13 @@ function App() {
                           : g.name;
                       return (
                         <div className="rank-entry" key={g.id}>
-                          <button
-                            className="rank-row"
-                            aria-expanded={open}
-                            aria-controls={detailID}
-                            onClick={() => setExpanded(open ? null : g.id)}
-                          >
+                          <div className="rank-row" data-open={open}>
                             <span className="rank-index">
                               {String(rank).padStart(2, "0")}
                             </span>
                             <span className="rank-name">
-                              <strong title={label}>{label}</strong>
-                              {view === "clients" && label !== g.masked && (
-                                <small className="mono">{g.masked}</small>
-                              )}
+                              {(view !== "clients" || label !== g.masked) && <strong title={label}>{label}</strong>}
+                              {view === "clients" && clientKey(g)}
                             </span>
                             <span className="rank-usage">
                               <strong
@@ -1210,10 +1271,12 @@ function App() {
                             <span className="rank-calls">
                               {number(g.calls)} {t("条")}{" "}
                             </span>
-                            <span className="rank-chevron">
+                            <button className="rank-toggle" aria-label={label}
+                              aria-expanded={open} aria-controls={detailID}
+                              onClick={() => setExpanded(open ? null : g.id)}>
                               <Icon name="arrow" size={15} />
-                            </span>
-                          </button>
+                            </button>
+                          </div>
                           <div
                             className="rank-detail"
                             id={detailID}
@@ -1505,10 +1568,13 @@ function App() {
           </p>
         )}
       </section>
-      <NotificationContainer
-        notifications={notifications}
-        removeNotification={removeNotification}
-      />
+      {createPortal(
+        <NotificationContainer
+          notifications={notifications}
+          removeNotification={removeNotification}
+        />,
+        editing && dialog.current ? dialog.current : document.body,
+      )}
       <dialog
         ref={clearDialog}
         className="name-dialog"
@@ -1590,7 +1656,8 @@ function App() {
               <Icon name="close" />
             </button>
           </div>
-          <p className="muted mono">{editing?.masked}</p>
+          {editing && <p className="muted">{clientKey(editing, true)}</p>}
+          {editing && error && <p role="alert">{error}</p>}
           <label htmlFor="key-name">{t("备注名")}</label>
           <input
             id="key-name"

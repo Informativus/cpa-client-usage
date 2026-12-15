@@ -168,7 +168,7 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		for _, p := range []string{"divisors", "prices", "health", "report", "events", "export"} {
 			routes = append(routes, map[string]string{"Method": "GET", "Path": base + "/" + p})
 		}
-		for _, p := range []string{"divisors", "prices", "keys/sync", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
+		for _, p := range []string{"divisors", "prices", "keys/sync", "keys/resolve", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
 			routes = append(routes, map[string]string{"Method": "POST", "Path": base + "/" + p})
 		}
 		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
@@ -262,6 +262,18 @@ func (r *Runtime) Handle(req Request) Response {
 				return errorResponse(500, "清空失败，请检查数据库状态后重试")
 			}
 			return jsonResponse(200, map[string]any{"ok": true, "deleted_records": removed})
+		case "keys/resolve":
+			var p struct {
+				Keys []string `json:"keys"`
+			}
+			if err := json.Unmarshal(req.Body, &p); err != nil || p.Keys == nil {
+				return errorResponse(400, "invalid keys")
+			}
+			ids, err := r.store.ResolveKeys(p.Keys)
+			if err != nil {
+				return errorResponse(400, "invalid keys")
+			}
+			return jsonResponse(200, map[string]any{"ids": ids})
 		case "keys/sync", "keys/names/fill":
 			var p struct {
 				Keys []usage.KeyInput `json:"keys"`

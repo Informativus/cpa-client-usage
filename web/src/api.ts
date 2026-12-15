@@ -409,23 +409,7 @@ async function syncPanelKeys(
     }
   } catch {}
   if (fillOnly && !Object.keys(names).length) return false;
-  const response = await fetch(
-    apiBase + "/v8/management/config/access/api-keys",
-    {
-      headers: { Authorization: "Bearer " + key },
-      cache: "no-store",
-      credentials: "omit",
-      signal,
-    },
-  );
-  if (!response.ok)
-    throw new APIError(
-      t("无法读取 v8 客户端 Key 配置，请核对 CPA 版本"),
-      response.status,
-    );
-  const raw: unknown = await response.json();
-  if (!Array.isArray(raw) || !raw.every((v) => typeof v === "string"))
-    throw new Error(t("客户端 Key 配置格式不受支持"));
+  const raw = await configuredKeys(key, apiBase, signal);
   const keys = raw.map((value) => {
     const hash = bytesToHex(
       sha256(
@@ -449,6 +433,38 @@ async function syncPanelKeys(
     signal,
   );
   return result.changed === true;
+}
+
+async function configuredKeys(key: string, apiBase: string, signal?: AbortSignal) {
+  const response = await fetch(
+    apiBase + "/v8/management/config/access/api-keys",
+    {
+      headers: { Authorization: "Bearer " + key },
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    },
+  );
+  if (!response.ok)
+    throw new APIError(
+      t("无法读取 v8 客户端 Key 配置，请核对 CPA 版本"),
+      response.status,
+    );
+  const raw: unknown = await response.json();
+  if (!Array.isArray(raw) || !raw.every((v) => typeof v === "string"))
+    throw new Error(t("客户端 Key 配置格式不受支持"));
+  return raw;
+}
+
+export async function resolveClientKeys(key: string, signal: AbortSignal) {
+  const { apiBase } = requirePanelSession(key);
+  const keys = await configuredKeys(key, apiBase, signal);
+  const { ids } = await directRequest<{ ids: string[] }>(
+    key, "keys/resolve", "POST", { keys }, signal,
+  );
+  if (!Array.isArray(ids) || ids.length !== keys.length)
+    throw new Error(t("客户端 Key 配置格式不受支持"));
+  return new Map(ids.map((id, i) => [id, keys[i]]));
 }
 
 export async function downloadCSV(key: string, filters: Filters) {
