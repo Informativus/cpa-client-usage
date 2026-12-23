@@ -18,7 +18,7 @@ func (s *Store) clearBefore(at time.Time) (int64, error) {
 		if err = tx.QueryRow("SELECT COALESCE(SUM(calls),0) FROM daily_usage").Scan(&removed); err != nil {
 			return 0, err
 		}
-		if _, err = tx.Exec("DELETE FROM daily_usage; DELETE FROM recent_executions"); err != nil {
+		if _, err = tx.Exec("DELETE FROM daily_usage; DELETE FROM recent_executions; DELETE FROM quota_samples"); err != nil {
 			return 0, err
 		}
 	} else {

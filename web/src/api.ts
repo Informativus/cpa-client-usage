@@ -456,6 +456,48 @@ async function configuredKeys(key: string, apiBase: string, signal?: AbortSignal
   return raw;
 }
 
+type QuotaState = { observed_at?: string; signals?: Record<string, unknown> };
+type AuthFile = {
+  id?: string;
+  auth_index?: string;
+  provider?: string;
+  quota?: QuotaState;
+  model_quotas?: Record<string, QuotaState>;
+};
+
+// CPA keeps the last limit state of each account in memory. Forward only the
+// window numbers, so accounts that no longer serve requests are shown too.
+export async function syncQuota(key: string, signal: AbortSignal) {
+  const { apiBase } = requirePanelSession(key);
+  const response = await fetch(apiBase + "/v0/management/auth-files", {
+    headers: { Authorization: "Bearer " + key },
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) throw new APIError(t("读取失败"), response.status);
+  const { files }: { files?: AuthFile[] } = await response.json();
+  const accounts = (files ?? []).flatMap((file) =>
+    [file.quota, ...Object.values(file.model_quotas ?? {})].flatMap((state) => {
+      const signals = Object.entries(state?.signals ?? {}).filter(([name]) =>
+        /^x-codex-(primary|secondary)-(used-percent|window-minutes|reset-at)$/i.test(name),
+      );
+      return state?.observed_at && signals.length
+        ? [{
+            id: file.id ?? "",
+            auth_index: file.auth_index ?? "",
+            provider: file.provider ?? "",
+            observed_at: state.observed_at,
+            signals: Object.fromEntries(signals.map(([name, value]) => [name, String(value)])),
+          }]
+        : [];
+    }),
+  );
+  if (accounts.length)
+    await directRequest(key, "quota/sync", "POST", { accounts }, signal);
+  return accounts.length > 0;
+}
+
 export async function resolveClientKeys(key: string, signal: AbortSignal) {
   const { apiBase } = requirePanelSession(key);
   const keys = await configuredKeys(key, apiBase, signal);

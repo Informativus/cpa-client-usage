@@ -2,6 +2,7 @@ package usage
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -9,7 +10,8 @@ import (
 )
 
 // Record mirrors the additive CPA native usage contract; unknown fields are ignored.
-// It deliberately excludes bodies, response headers, session IDs and auth secrets.
+// It deliberately excludes bodies, session IDs and auth secrets. Of the response
+// headers only the numeric limit windows are stored.
 type Record struct {
 	RequestID, TraceID, SelectionID                     string
 	Provider, ExecutorType, Model, Alias, ResponseModel string
@@ -23,6 +25,7 @@ type Record struct {
 	Failed                                              bool
 	Failure                                             struct{ StatusCode int }
 	Detail                                              Detail
+	ResponseHeaders                                     http.Header
 }
 
 type Detail struct {

@@ -70,6 +70,9 @@ func (s *Store) pruneBatch(ctx context.Context, cutoff time.Time) (records int64
 		// Limit the write transaction by summary rows, even if a row covers
 		// millions of executions. RETURNING counts only the rows removed.
 		const pk = "(at,client_id,provider,model,account_id,generate,failed,status)"
+		if _, err := s.db.ExecContext(ctx, "DELETE FROM quota_samples WHERE at<?", cutoff.UnixMilli()); err != nil {
+			return 0, false, err
+		}
 		rows, err := s.db.QueryContext(ctx, `DELETE FROM daily_usage WHERE `+pk+` IN (
 			SELECT at,client_id,provider,model,account_id,generate,failed,status
 			FROM daily_usage WHERE at<? ORDER BY at LIMIT ?
