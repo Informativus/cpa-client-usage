@@ -110,7 +110,11 @@ func open(path string, zone *time.Location) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if _, err = db.Exec(priceSchema + ";" + divisorSchema); err != nil {
+	if _, err = db.Exec(priceSchema + ";" + divisorSchema + ";" + quotaSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err = s.seedPrices(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -347,6 +351,9 @@ func (s *Store) Ingest(r Record) (inserted bool, err error) {
 		if e = touchClient(tx, client, at); e != nil {
 			return false, e
 		}
+		if e = recordQuota(tx, account, r.ResponseHeaders, observedAt); e != nil {
+			return false, e
+		}
 		floor, e := s.advanceReplayWindow(tx, observedAt)
 		if e != nil {
 			return false, e
@@ -487,7 +494,7 @@ func (s *Store) Rename(id, name string) error {
 
 func (s *Store) Health() map[string]any {
 	return map[string]any{
-		"version": "0.1.27", "opened_at": s.opened.Format(time.RFC3339),
+		"version": "0.1.28", "opened_at": s.opened.Format(time.RFC3339),
 		"committed_since_start": s.accepted.Load(), "duplicates_since_start": s.duplicates.Load(),
 		"ingest_errors_since_start": s.errors.Load(), "ignored_before_clear_since_start": s.ignoredBeforeClear.Load(), "storage": "SQLite WAL / synchronous FULL",
 		"counting": "usage records", "quota_available": false,

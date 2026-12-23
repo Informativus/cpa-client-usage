@@ -41,7 +41,7 @@ export function formatLatency(ms: number) {
   return ms > 0 && ms < 1 ? "<1" + t(" ms") : number(ms) + t(" ms");
 }
 
-function useSection<T>(key: string, path: string, refresh: number) {
+export function useSection<T>(key: string, path: string, refresh: number) {
   const [result, setResult] = useState<{
     key: string;
     path: string;
@@ -91,7 +91,7 @@ function useSection<T>(key: string, path: string, refresh: number) {
   };
 }
 
-function SectionMessage({
+export function SectionMessage({
   error,
   retry,
 }: {

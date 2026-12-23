@@ -51,6 +51,7 @@ import {
   type TokenUnit,
 } from "./format";
 import { DivisorEditor } from "./DivisorEditor";
+import { LimitUsage } from "./LimitUsage";
 import { PriceEditor } from "./PriceEditor";
 import { ProviderShare, UsageTrend } from "./UsageCharts";
 import {
@@ -1060,6 +1061,17 @@ function App() {
             </article>
           ))}
         </section>
+        {connected && validDates && (
+          <LimitUsage
+            key={"limits-" + dataRevision.current}
+            managementKey={key}
+            search={filterQuery}
+            refresh={refresh}
+            start={filters.start}
+            end={filters.end}
+            timezone={filters.timezone}
+          />
+        )}
         <div className="chart-row">
           <UsageTrend
             buckets={report?.trend ?? []}

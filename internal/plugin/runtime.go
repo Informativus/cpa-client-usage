@@ -21,7 +21,7 @@ import (
 )
 
 const ID = "client-usage"
-const Version = "0.1.27"
+const Version = "0.1.28"
 const LogoURL = "https://raw.githubusercontent.com/XuPaoYe/cpa-client-usage/main/assets/logo.png"
 
 var RepositoryURL = "https://github.com/XuPaoYe/cpa-client-usage"
@@ -168,7 +168,7 @@ func (r *Runtime) dispatch(method string, raw []byte) (any, error) {
 		for _, p := range []string{"divisors", "prices", "health", "report", "events", "export"} {
 			routes = append(routes, map[string]string{"Method": "GET", "Path": base + "/" + p})
 		}
-		for _, p := range []string{"divisors", "prices", "keys/sync", "keys/resolve", "keys/names/fill", "keys/rename", "accounts/sync", "data/clear"} {
+		for _, p := range []string{"divisors", "prices", "keys/sync", "keys/resolve", "keys/names/fill", "keys/rename", "accounts/sync", "quota/sync", "data/clear"} {
 			routes = append(routes, map[string]string{"Method": "POST", "Path": base + "/" + p})
 		}
 		return map[string]any{"routes": routes, "resources": []any{map[string]string{"Path": resource + "/dashboard", "Menu": "用量统计", "Description": "按客户端 Key、供应商、模型和账号查看 Token 与用量记录"}}}, nil
@@ -301,6 +301,17 @@ func (r *Runtime) Handle(req Request) Response {
 				return errorResponse(400, "could not rename client")
 			}
 			return jsonResponse(200, map[string]bool{"ok": true})
+		case "quota/sync":
+			var p struct {
+				Accounts []usage.QuotaInput `json:"accounts"`
+			}
+			if err := json.Unmarshal(req.Body, &p); err != nil || len(p.Accounts) > 5000 {
+				return errorResponse(400, "invalid limit state")
+			}
+			if err := r.store.SyncQuota(p.Accounts); err != nil {
+				return errorResponse(500, "could not save limit state")
+			}
+			return jsonResponse(200, map[string]bool{"ok": true})
 		case "accounts/sync":
 			if r.Host == nil {
 				return errorResponse(501, "host callback unavailable")
@@ -367,6 +378,12 @@ func (r *Runtime) Handle(req Request) Response {
 				return errorResponse(500, "无法查询质量分析")
 			}
 			return jsonResponse(200, quality)
+		case "limits":
+			limits, e := view.Limits(f, time.Now())
+			if e != nil {
+				return errorResponse(500, "could not query limit consumption")
+			}
+			return jsonResponse(200, limits)
 		case "client_models":
 			if f.Client == "" {
 				return errorResponse(400, "请选择客户端 Key")
