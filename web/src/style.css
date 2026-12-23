@@ -789,21 +789,6 @@ td small {
   padding: 3px 5px;
   font-size: 12px;
 }
-.divisor-editor {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-  font-size: 12px;
-}
-.divisor-editor input {
-  width: 7ch;
-  padding: 4px 6px;
-}
-.divisor-editor button {
-  padding: 4px 8px;
-}
 .rank-index {
   color: var(--text-tertiary);
   font-size: 12px;

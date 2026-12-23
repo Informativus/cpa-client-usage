@@ -110,7 +110,6 @@ func (s *Store) SyncQuota(entries []QuotaInput) error {
 }
 
 // Consumption is the actual usage of one client, model or account on one day.
-// Client divisors are not applied: upstream limits are spent by real tokens.
 type Consumption struct {
 	Day              string  `json:"day"`
 	ID               string  `json:"id"`
@@ -150,7 +149,7 @@ const clientNameSQL = `COALESCE(NULLIF(c.name,''),c.masked)`
 func (s *ReadView) consumption(f Filter, id, name, join string, zone *time.Location) ([]Consumption, error) {
 	w, args := where(f)
 	rows, err := s.db.Query(`SELECT e.at,`+id+`,`+name+`,SUM(e.calls),SUM(e.total),SUM(CASE WHEN e.status=429 THEN e.calls ELSE 0 END)`+
-		costAggregate(true, false)+` FROM daily_usage e`+join+priceJoin+w+` GROUP BY 1,2 ORDER BY 1,2`, args...)
+		costAggregate(true)+` FROM daily_usage e`+join+priceJoin+w+` GROUP BY 1,2 ORDER BY 1,2`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +234,7 @@ func (s *ReadView) limitWindows(now time.Time, zone *time.Location) ([]LimitWind
 }
 
 func (s *ReadView) windowClients(w *LimitWindow, account string, start int64) error {
-	rows, err := s.db.Query(`SELECT `+clientNameSQL+costAggregate(true, false)+` AS unknown FROM daily_usage e
+	rows, err := s.db.Query(`SELECT `+clientNameSQL+costAggregate(true)+` AS unknown FROM daily_usage e
 		JOIN clients c ON c.id=e.client_id`+priceJoin+` WHERE e.at>=? AND `+accountFilter+`
 		GROUP BY e.client_id ORDER BY 2 DESC`, start, account)
 	if err != nil {
