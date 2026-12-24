@@ -1,20 +1,19 @@
+import { decodePanelValue, panelStorageKey } from "./panelStorage";
+
 // CPAMC's documented trusted-resource mode reuses its existing saved login.
-// This module never writes a credential or reads legacy retired login formats.
+// This module never writes a credential.
 export function readSavedPanelLogin(
   storage: Pick<Storage, "getItem">,
   host: string,
   expectedBase: string,
+  panelPath = "/",
+  userAgent = "",
 ): { key: string; apiBase: string } | null {
   try {
-    if (storage.getItem("isLoggedIn") !== "true") return null;
-    const raw = storage.getItem("cli-proxy-auth");
-    if (!raw?.startsWith("enc::v2::") || raw.length > 65536) return null;
-    const salt = new TextEncoder().encode(
-      "cli-proxy-api-webui::secure-storage|" + host,
-    );
-    const bytes = Uint8Array.from(atob(raw.slice(9)), (c) => c.charCodeAt(0));
-    for (let i = 0; i < bytes.length; i++) bytes[i] ^= salt[i % salt.length];
-    const data: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (storage.getItem(panelStorageKey("isLoggedIn", panelPath)) !== "true") return null;
+    const raw = storage.getItem(panelStorageKey("cli-proxy-auth", panelPath));
+    if (!raw || raw.length > 65536) return null;
+    const data = decodePanelValue(raw, host, userAgent);
     if (!data || typeof data !== "object" || !("state" in data)) return null;
     const state = data.state;
     if (!state || typeof state !== "object") return null;
