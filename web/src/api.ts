@@ -1,5 +1,6 @@
 import { t, locale, serverMessage } from "./i18n";
 import { readSavedPanelLogin } from "./panelSession";
+import { decodePanelValue, panelStorageKey } from "./panelStorage";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
@@ -101,7 +102,14 @@ declare global {
     __CPA_USAGE__: Boot;
   }
 }
-export const boot = window.__CPA_USAGE__;
+// A reverse proxy may mount CPA below a path (for example /fd/) and strip it, so
+// the plugin host only knows the inner path. Recover the prefix from our own URL.
+const mountPrefix =
+  /^(.*)\/v\d+\/resource\/plugins\//.exec(location.pathname)?.[1] ?? "";
+export const boot: Boot = {
+  ...window.__CPA_USAGE__,
+  api: mountPrefix + window.__CPA_USAGE__.api,
+};
 export function isPanelExiting(): boolean {
   return !!window.frameElement?.closest(".page-transition__layer--exit[inert]");
 }
@@ -130,6 +138,8 @@ function panelSession(requireUsageRoute = true) {
       window.parent.localStorage,
       window.parent.location.host,
       base,
+      window.parent.location.pathname,
+      navigator.userAgent,
     );
   } catch {
     return null;
@@ -370,16 +380,9 @@ export function daysBefore(day: string, n: number) {
 
 // CPAMC stores the remarks for each API connection in its browser storage.
 function decodePanelNames(raw: string): unknown {
-  if (!raw.startsWith("enc::v2::")) {
-    if (raw.startsWith("enc::")) return {};
-    return JSON.parse(raw);
-  }
-  const salt = new TextEncoder().encode(
-      "cli-proxy-api-webui::secure-storage|" + location.host,
-    ),
-    bytes = Uint8Array.from(atob(raw.slice(9)), (c) => c.charCodeAt(0));
-  for (let i = 0; i < bytes.length; i++) bytes[i] ^= salt[i % salt.length];
-  return JSON.parse(new TextDecoder().decode(bytes));
+  return raw.startsWith("enc::")
+    ? decodePanelValue(raw, location.host, navigator.userAgent)
+    : JSON.parse(raw);
 }
 export async function syncKeys(key: string) {
   if (bridge) return bridgeRequest("keys/sync", "POST", { from_panel: true });
@@ -400,7 +403,10 @@ async function syncPanelKeys(
   let names: Record<string, string> = {};
   try {
     const saved = window.parent.localStorage.getItem(
-      "api-key-names:v1:" + apiBase,
+      panelStorageKey(
+        "api-key-names:v1:" + apiBase,
+        window.parent.location.pathname,
+      ),
     );
     if (saved) {
       const value = decodePanelNames(saved);

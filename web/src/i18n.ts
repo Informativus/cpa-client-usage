@@ -1,7 +1,19 @@
 import { messages } from "./messages";
+import { panelStorageKey } from "./panelStorage";
 
 type Locale = "zh-CN" | "en" | "ru";
-const panelLanguageKey = "cli-proxy-language";
+const languageKey = "cli-proxy-language";
+// Older panels mounted below a path still save the language without the prefix.
+const panelLanguageKeys = (() => {
+  try {
+    return [
+      panelStorageKey(languageKey, window.parent.location.pathname),
+      languageKey,
+    ];
+  } catch {
+    return [languageKey]; // Cross-origin embedding.
+  }
+})();
 function supported(value: unknown): Locale | undefined {
   if (typeof value !== "string") return;
   const base = value.toLowerCase().split(/[-_]/)[0];
@@ -11,9 +23,9 @@ function supported(value: unknown): Locale | undefined {
 function resolveLocale(): Locale {
   if (typeof window === "undefined") return "zh-CN";
   try {
-    const raw = window.parent.localStorage.getItem(panelLanguageKey);
-    if (raw) {
-      const lang = supported(JSON.parse(raw)?.state?.language);
+    for (const key of panelLanguageKeys) {
+      const raw = window.parent.localStorage.getItem(key);
+      const lang = raw && supported(JSON.parse(raw)?.state?.language);
       if (lang) return lang;
     }
   } catch {
@@ -49,7 +61,11 @@ if (typeof document !== "undefined") {
   // CPAMC changes its persisted language in the parent window. Reinitialize
   // the embedded UI, including module-level labels, when that setting changes.
   window.addEventListener("storage", (event) => {
-    if (event.key === panelLanguageKey && resolveLocale() !== locale)
+    if (
+      event.key &&
+      panelLanguageKeys.includes(event.key) &&
+      resolveLocale() !== locale
+    )
       window.location.reload();
   });
 }
